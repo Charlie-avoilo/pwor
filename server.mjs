@@ -1,0 +1,766 @@
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import crypto from "node:crypto";
+import { sql, dbBackend } from "./db.mjs";
+
+const PORT = Number(process.env.PORT || 8787);
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TOKEN_MS = 12 * 3600 * 1000;
+const AUTH_DEFAULT_ABS_H = 8;
+const AUTH_DEFAULT_IDLE_M = 30;
+const DEFAULT_PIN = String(process.env.POWR_ADMIN_PIN || "1234");
+const AUTH_ADMIN_EMAIL = String(process.env.POWR_ADMIN_EMAIL || "admin@quan.local").toLowerCase();
+const AUTH_ADMIN_PASSWORD = String(process.env.POWR_ADMIN_PASSWORD || "quan1234");
+const AUTH_CHEF_EMAIL = String(process.env.POWR_CHEF_EMAIL || "chef@quan.local").toLowerCase();
+const AUTH_CHEF_PASSWORD = String(process.env.POWR_CHEF_PASSWORD || "chef1234");
+const AUTH_KOCK_EMAIL = String(process.env.POWR_KOCK_EMAIL || "kock@quan.local").toLowerCase();
+const AUTH_KOCK_PASSWORD = String(process.env.POWR_KOCK_PASSWORD || "kock1234");
+
+const send = (res, code, body, type = "application/json; charset=utf-8") => {
+  res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
+  res.end(typeof body === "string" ? body : JSON.stringify(body));
+};
+const sha = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
+const same = (a, b) => crypto.timingSafeEqual(Buffer.from(sha(a)), Buffer.from(sha(b)));
+const readBody = (req) => new Promise((resolve, reject) => {
+  let s = "";
+  req.on("data", (c) => { s += c; if (s.length > 2_000_000) reject(new Error("too large")); });
+  req.on("end", () => resolve(s));
+  req.on("error", reject);
+});
+
+const fails = new Map();
+const clientIp = (req) => String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
+const passHash = (pw, salt) => crypto.scryptSync(String(pw), salt, 32).toString("hex");
+const tokenRaw = () => crypto.randomBytes(32).toString("hex");
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+async function sessionPolicy(slug) {
+  try {
+    const rows = await sql("select value from app_config where restaurant_slug=$1 and key='session'", [slug || "quan"]);
+    const v = rows[0]?.value || {};
+    const absoluteHours = Number.isFinite(Number(v.absoluteHours)) ? clamp(Number(v.absoluteHours), 1, 168) : AUTH_DEFAULT_ABS_H;
+    const idleMinutes = Number.isFinite(Number(v.idleMinutes)) ? clamp(Number(v.idleMinutes), 5, 24 * 60) : AUTH_DEFAULT_IDLE_M;
+    return { absoluteHours, idleMinutes };
+  } catch (e) {
+    return { absoluteHours: AUTH_DEFAULT_ABS_H, idleMinutes: AUTH_DEFAULT_IDLE_M };
+  }
+}
+
+const parseJson = async (req) => JSON.parse((await readBody(req)) || "{}");
+const ymdStockholm = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const addYmd = (ymd, days) => {
+  const [y, m, dd] = ymd.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, dd + days, 12));
+  return t.toISOString().slice(0, 10);
+};
+const todaySE = () => ymdStockholm();
+const tomorrowSE = () => addYmd(todaySE(), 1);
+
+let seeded = false;
+let seedPromise = null;
+async function upsertUser(email, namn, pw, role, restaurantSlug = "quan") {
+  const rows = await sql("select id from app_user where lower(email)=lower($1)", [email]);
+  let id;
+  if (!rows.length) {
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = passHash(pw, salt);
+    const ins = await sql("insert into app_user (email, namn, pw_salt, pw_hash, active) values ($1,$2,$3,$4,true) returning id", [email, namn, salt, hash]);
+    id = ins[0].id;
+  } else id = rows[0].id;
+  await sql(`insert into user_restaurant_role (user_id, restaurant_slug, role)
+             values ($1,$2,$3)
+             on conflict (user_id, restaurant_slug) do update set role=excluded.role`, [id, restaurantSlug, role]);
+}
+async function ensureSeeded() {
+  if (seeded) return;
+  if (seedPromise) return seedPromise;
+  seedPromise = (async () => {
+    await sql("insert into restaurant (slug, namn) values ('quan','Quan') on conflict (slug) do nothing");
+    await upsertUser(AUTH_ADMIN_EMAIL, "Quan Admin", AUTH_ADMIN_PASSWORD, "admin");
+    await upsertUser(AUTH_CHEF_EMAIL, "Quan Kök", AUTH_CHEF_PASSWORD, "chef");
+    await upsertUser(AUTH_KOCK_EMAIL, "Quan Kock", AUTH_KOCK_PASSWORD, "kock");
+    seeded = true;
+  })().finally(() => { seedPromise = null; });
+  return seedPromise;
+}
+
+async function upsertUserAccount(email, namn, password) {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!clean || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)) throw new Error('Ogiltig e-post');
+  const nm = String(namn || '').trim() || clean;
+  const rows = await sql("select id from app_user where lower(email)=lower($1)", [clean]);
+  if (rows.length) {
+    const id = rows[0].id;
+    if (password) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = passHash(password, salt);
+      await sql("update app_user set namn=$2, pw_salt=$3, pw_hash=$4, active=true where id=$1", [id, nm, salt, hash]);
+    } else {
+      await sql("update app_user set namn=$2, active=true where id=$1", [id, nm]);
+    }
+    return id;
+  }
+  if (!password) throw new Error('Lösenord krävs för ny användare');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = passHash(password, salt);
+  const ins = await sql("insert into app_user (email, namn, pw_salt, pw_hash, active) values ($1,$2,$3,$4,true) returning id", [clean, nm, salt, hash]);
+  return ins[0].id;
+}
+
+async function audit(auth, restaurant, action, objectKey, endpoint, beforeValue, afterValue, meta = {}) {
+  await sql(`insert into audit_event (restaurant_slug, user_id, user_email, action, object_key, before_value, after_value, endpoint, meta)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9::jsonb)`, [
+    restaurant,
+    auth?.user?.id ?? null,
+    auth?.user?.email ?? "okand",
+    action,
+    String(objectKey || "-"),
+    beforeValue == null ? null : JSON.stringify(beforeValue),
+    afterValue == null ? null : JSON.stringify(afterValue),
+    endpoint,
+    JSON.stringify(meta || {})
+  ]);
+}
+
+async function authFromReq(req, { required = true } = {}) {
+  await ensureSeeded();
+  const raw = String(req.headers["x-auth-token"] ?? "").trim();
+  if (!raw) {
+    if (!required) return null;
+    return { err: [401, { error: "Logga in först" }] };
+  }
+  const th = sha(raw);
+  const ses = await sql(`select s.user_id, s.expires_at, s.last_used_at, u.email, u.namn, u.active
+                         from auth_session s join app_user u on u.id=s.user_id
+                         where s.token_hash=$1`, [th]);
+  if (!ses.length || !ses[0].active) {
+    await sql("delete from auth_session where token_hash = $1", [th]);
+    if (!required) return null;
+    return { err: [401, { error: "Sessionen har gått ut. Logga in igen." }] };
+  }
+  const userId = ses[0].user_id;
+  const m = await sql(`select ur.restaurant_slug, ur.role, r.namn, r.active
+                       from user_restaurant_role ur join restaurant r on r.slug=ur.restaurant_slug
+                       where ur.user_id=$1`, [userId]);
+  const active = m.filter((x) => x.active);
+  if (!active.length) return { err: [403, { error: "Ingen aktiv restaurang kopplad" }] };
+  const asked = String(req.headers["x-restaurant"] ?? "").trim().toLowerCase();
+  const current = asked ? active.find((x) => x.restaurant_slug === asked) : active[0];
+  if (asked && !current) return { err: [403, { error: "Ingen behörighet till restaurangen" }] };
+  const pol = await sessionPolicy(current.restaurant_slug);
+  const now = Date.now();
+  const absExp = new Date(ses[0].expires_at).getTime();
+  const lastUsedMs = new Date(ses[0].last_used_at).getTime();
+  const idleExp = (Number.isFinite(lastUsedMs) ? lastUsedMs : now) + pol.idleMinutes * 60 * 1000;
+  if (!(absExp > now) || !(idleExp > now)) {
+    await sql("delete from auth_session where token_hash = $1", [th]);
+    if (!required) return null;
+    return { err: [401, { error: absExp <= now ? "Sessionen har gått ut (max tid). Logga in igen." : "Sessionen har gått ut (inaktivitet). Logga in igen." }] };
+  }
+  await sql("update auth_session set last_used_at=now() where token_hash=$1", [th]);
+  return {
+    token: raw,
+    user: { id: userId, email: ses[0].email, namn: ses[0].namn },
+    current: { slug: current.restaurant_slug, namn: current.namn, role: current.role },
+    restaurants: active.map((x) => ({ slug: x.restaurant_slug, namn: x.namn, role: x.role }))
+      .sort((a, b) => a.namn.localeCompare(b.namn, "sv")),
+    session: { absoluteHours: pol.absoluteHours, idleMinutes: pol.idleMinutes, expiresAt: absExp }
+  };
+}
+async function needAuth(req, res) {
+  const a = await authFromReq(req, { required: true });
+  if (a?.err) { send(res, a.err[0], a.err[1]); return null; }
+  req.auth = a;
+  return a;
+}
+async function needRole(req, res, roles) {
+  const a = req.auth || await needAuth(req, res);
+  if (!a) return null;
+  if (!roles.includes(a.current.role)) { send(res, 403, { error: "Saknar behörighet" }); return null; }
+  return a;
+}
+
+// PIN per tenant
+const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString("hex");
+const pinRec = async (slug) => {
+  const r = await sql("select value from app_config where restaurant_slug=$1 and key='_admin_pin'", [slug]);
+  return r.length ? r[0].value : null;
+};
+const secret = async (slug) => {
+  let r = await sql("select value from app_config where restaurant_slug=$1 and key='_secret'", [slug]);
+  if (!r.length) {
+    await sql(`insert into app_config (restaurant_slug, key, value, updated_at)
+               values ($1,'_secret',$2::jsonb,clock_timestamp())
+               on conflict (restaurant_slug,key) do nothing`, [slug, JSON.stringify({ s: crypto.randomBytes(32).toString("hex") })]);
+    r = await sql("select value from app_config where restaurant_slug=$1 and key='_secret'", [slug]);
+  }
+  return r[0].value.s;
+};
+const pinOk = async (slug, pin) => { const rec = await pinRec(slug); return rec ? same(hashPin(pin, rec.salt), rec.hash) : same(pin, DEFAULT_PIN); };
+const pinSign = async (slug, exp) => {
+  const rec = await pinRec(slug);
+  const sec = process.env.POWR_SECRET ? process.env.POWR_SECRET + ":" + slug : await secret(slug);
+  return crypto.createHmac("sha256", sec).update(exp + "|" + (rec ? rec.hash : "default:" + DEFAULT_PIN)).digest("hex");
+};
+const makePinToken = async (slug) => { const exp = Date.now() + TOKEN_MS; return { token: exp + "." + (await pinSign(slug, exp)), expires: exp }; };
+const pinTokenOk = async (slug, req) => {
+  const [exp, sig] = String(req.headers["x-admin-token"] ?? "").split(".");
+  if (!exp || !sig || !(Number(exp) > Date.now())) return false;
+  return same(sig, await pinSign(slug, exp));
+};
+const needAdminPin = async (req, res) => {
+  const a = await needRole(req, res, ["admin"]);
+  if (!a) return null;
+  if (await pinTokenOk(a.current.slug, req)) return a;
+  send(res, 401, { error: "Admin-PIN krävs" });
+  return null;
+};
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://x");
+
+    if (url.pathname === "/api/auth/login" && req.method === "POST") {
+      await ensureSeeded();
+      const ip = clientIp(req), f = fails.get(ip) ?? { n: 0, until: 0 };
+      if (f.until > Date.now()) return send(res, 429, { error: "För många försök. Vänta några minuter." });
+      const body = await parseJson(req);
+      const email = String(body.email ?? "").trim().toLowerCase();
+      const pw = String(body.password ?? "");
+      if (!email || !pw) return send(res, 400, { error: "E-post och lösenord krävs" });
+      const u = await sql("select id, email, namn, pw_salt, pw_hash, active from app_user where lower(email)=lower($1)", [email]);
+      if (!u.length || !u[0].active || !same(passHash(pw, u[0].pw_salt), u[0].pw_hash)) {
+        f.n += 1; if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
+        fails.set(ip, f);
+        return send(res, 401, { error: "Fel e-post eller lösenord" });
+      }
+      fails.delete(ip);
+      const m = await sql(`select ur.restaurant_slug, ur.role, r.namn, r.active
+                           from user_restaurant_role ur join restaurant r on r.slug=ur.restaurant_slug
+                           where ur.user_id=$1`, [u[0].id]);
+      const active = m.filter((x) => x.active);
+      if (!active.length) return send(res, 403, { error: "Ingen aktiv restaurang kopplad" });
+      const asked = String(body.restaurant ?? "").trim().toLowerCase();
+      const current = (asked ? active.find((x) => x.restaurant_slug === asked) : null) || active[0];
+      if (asked && !current) return send(res, 403, { error: "Ingen behörighet till restaurangen" });
+      const pol = await sessionPolicy(current.restaurant_slug);
+      const raw = tokenRaw(), th = sha(raw);
+      const expires = Date.now() + pol.absoluteHours * 3600 * 1000;
+      await sql("delete from auth_session where expires_at <= now()");
+      await sql("insert into auth_session (token_hash, user_id, expires_at, last_used_at) values ($1,$2,to_timestamp($3/1000.0),now())", [th, u[0].id, expires]);
+      return send(res, 200, {
+        token: raw,
+        expires,
+        session: pol,
+        user: { email: u[0].email, namn: u[0].namn },
+        currentRestaurant: { slug: current.restaurant_slug, namn: current.namn, role: current.role },
+        restaurants: active.map((x) => ({ slug: x.restaurant_slug, namn: x.namn, role: x.role }))
+      });
+    }
+    if (url.pathname === "/api/auth/me" && req.method === "GET") {
+      const a = await authFromReq(req, { required: false });
+      if (!a || a.err) return send(res, 401, { error: "Ingen aktiv session" });
+      return send(res, 200, {
+        ok: true,
+        user: { email: a.user.email, namn: a.user.namn },
+        currentRestaurant: a.current,
+        restaurants: a.restaurants,
+        session: a.session || null
+      });
+    }
+    if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+      const a = await needAuth(req, res); if (!a) return;
+      const raw = String(req.headers["x-auth-token"] ?? "").trim();
+      if (raw) await sql("delete from auth_session where token_hash=$1", [sha(raw)]);
+      await audit(a, a.current.slug, "auth.logout", a.user.email, req.method + " " + url.pathname, null, { ok: true });
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === "/api/auth/logout-all" && req.method === "POST") {
+      const a = await needAuth(req, res); if (!a) return;
+      const n = await sql("select count(*)::int as n from auth_session where user_id=$1", [a.user.id]);
+      await sql("delete from auth_session where user_id=$1", [a.user.id]);
+      await audit(a, a.current.slug, "auth.logout-all", a.user.email, req.method + " " + url.pathname, { sessions: n[0]?.n || 0 }, { sessions: 0 });
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === "/api/auth/password" && req.method === "POST") {
+      const a = await needAuth(req, res); if (!a) return;
+      const body = await parseJson(req);
+      const currentPassword = String(body.currentPassword ?? "");
+      const newPassword = String(body.newPassword ?? "");
+      if (!currentPassword || !newPassword) return send(res, 400, { error: "Nuvarande och nytt lösenord krävs" });
+      if (newPassword.length < 8 || newPassword.length > 72) return send(res, 400, { error: "Nytt lösenord ska vara 8-72 tecken" });
+      const u = await sql("select id, pw_salt, pw_hash from app_user where id=$1", [a.user.id]);
+      if (!u.length || !same(passHash(currentPassword, u[0].pw_salt), u[0].pw_hash)) return send(res, 401, { error: "Fel nuvarande lösenord" });
+      const salt = crypto.randomBytes(16).toString("hex");
+      const hash = passHash(newPassword, salt);
+      await sql("update app_user set pw_salt=$2, pw_hash=$3 where id=$1", [a.user.id, salt, hash]);
+      const raw = String(req.headers["x-auth-token"] ?? "").trim();
+      await sql("delete from auth_session where user_id=$1 and token_hash<>$2", [a.user.id, sha(raw)]);
+      await audit(a, a.current.slug, "auth.password.change", a.user.email, req.method + " " + url.pathname, null, { ok: true, otherSessionsRevoked: true });
+      return send(res, 200, { ok: true });
+    }
+
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+      return send(res, 200, await readFile("public/index.html", "utf8"), "text/html; charset=utf-8");
+    }
+    if (url.pathname === "/api/health" && req.method === "GET") {
+      // No secrets: only which backend is active (postgres when DATABASE_URL is set by hosting).
+      return send(res, 200, { ok: true, db: dbBackend() });
+    }
+
+    const a = await needAuth(req, res);
+    if (!a) return;
+    const R = a.current.slug;
+    const ep = req.method + " " + url.pathname;
+
+    if (url.pathname === "/api/admin/login" && req.method === "POST") {
+      if (!(await needRole(req, res, ["admin"]))) return;
+      const ip = clientIp(req), f = fails.get(ip) ?? { n: 0, until: 0 };
+      if (f.until > Date.now()) return send(res, 429, { error: "För många försök. Vänta några minuter." });
+      const body = await parseJson(req);
+      if (!(await pinOk(R, String(body.pin ?? "")))) {
+        f.n += 1; if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
+        fails.set(ip, f);
+        return send(res, 401, { error: "Fel PIN" });
+      }
+      fails.delete(ip);
+      await audit(a, R, "admin.pin.login", "pin", ep, null, { ok: true });
+      return send(res, 200, { ...(await makePinToken(R)), defaultPin: !(await pinRec(R)) });
+    }
+    if (url.pathname === "/api/admin/status" && req.method === "GET") {
+      if (!(await needAdminPin(req, res))) return;
+      return send(res, 200, { ok: true, defaultPin: !(await pinRec(R)) });
+    }
+    if (url.pathname === "/api/admin/pin" && req.method === "POST") {
+      if (!(await needAdminPin(req, res))) return;
+      const body = await parseJson(req);
+      const np = String(body.newPin ?? "");
+      if (!/^\d{4,12}$/.test(np)) return send(res, 400, { error: "PIN ska vara 4-12 siffror" });
+      const prev = await pinRec(R);
+      const salt = crypto.randomBytes(16).toString("hex");
+      const next = { salt, hash: hashPin(np, salt) };
+      await sql(`insert into app_config (restaurant_slug, key, value, updated_at)
+                 values ($1,'_admin_pin',$2::jsonb,clock_timestamp())
+                 on conflict (restaurant_slug,key) do update set value=excluded.value, updated_at=clock_timestamp()`, [R, JSON.stringify(next)]);
+      await audit(a, R, "admin.pin.change", "_admin_pin", ep, prev ? { configured: true } : { configured: false }, { configured: true });
+      return send(res, 200, { ok: true, ...(await makePinToken(R)) });
+    }
+
+    if (url.pathname === "/api/admin/restaurant" && req.method === "POST") {
+      if (!(await needAdminPin(req, res))) return;
+      const body = await parseJson(req);
+      const slug = String(body.slug ?? "").trim().toLowerCase();
+      const namn = String(body.namn ?? "").trim();
+      if (!/^[a-z0-9-]{2,40}$/.test(slug)) return send(res, 400, { error: "slug ska vara 2-40 tecken, a-z 0-9 -" });
+      if (!namn) return send(res, 400, { error: "namn krävs" });
+      const prevRows = await sql("select slug, namn, active from restaurant where slug=$1", [slug]);
+      const prev = prevRows[0] || null;
+      await sql("insert into restaurant (slug, namn, active) values ($1,$2,true) on conflict (slug) do update set namn=excluded.namn, active=true", [slug, namn]);
+      await audit(a, R, "admin.restaurant.upsert", slug, ep, prev, { slug, namn, active: true });
+      return send(res, 200, { ok: true, restaurant: { slug, namn } });
+    }
+    if (url.pathname === "/api/admin/user-access" && req.method === "POST") {
+      if (!(await needAdminPin(req, res))) return;
+      const body = await parseJson(req);
+      const role = String(body.role ?? "").trim();
+      const restaurant = String(body.restaurant ?? "").trim().toLowerCase();
+      if (!["admin", "chef", "kock"].includes(role)) return send(res, 400, { error: "role=admin|chef|kock krävs" });
+      if (!/^[a-z0-9-]{2,40}$/.test(restaurant)) return send(res, 400, { error: "restaurant krävs" });
+      const rr = await sql("select slug from restaurant where slug=$1 and active=true", [restaurant]);
+      if (!rr.length) return send(res, 400, { error: "Restaurangen finns inte" });
+      try {
+        const email = String(body.email || "").trim().toLowerCase();
+        const u0 = await sql("select id, namn, active from app_user where lower(email)=lower($1)", [email]);
+        const beforeRole = u0.length ? await sql("select role from user_restaurant_role where user_id=$1 and restaurant_slug=$2", [u0[0].id, restaurant]) : [];
+        const id = await upsertUserAccount(email, body.namn, body.password ? String(body.password) : "");
+        await sql(`insert into user_restaurant_role (user_id, restaurant_slug, role)
+                   values ($1,$2,$3)
+                   on conflict (user_id, restaurant_slug) do update set role=excluded.role`, [id, restaurant, role]);
+        await audit(a, restaurant, "admin.user-access.upsert", `${email}@${restaurant}`, ep,
+          { role: beforeRole[0]?.role || null, existed: !!u0.length },
+          { role, existed: true, passwordUpdated: !!body.password });
+        return send(res, 200, { ok: true, email, restaurant, role });
+      } catch (e) {
+        return send(res, 400, { error: e.message || "Kunde inte spara användare" });
+      }
+    }
+
+    if (url.pathname === "/api/audit" && req.method === "GET") {
+      if (!(await needAdminPin(req, res))) return;
+      const from = String(url.searchParams.get("from") || "").trim();
+      const to = String(url.searchParams.get("to") || "").trim();
+      const user = String(url.searchParams.get("user") || "").trim().toLowerCase();
+      const action = String(url.searchParams.get("action") || "").trim();
+      const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") || 80)));
+      let q = "select id, ts, restaurant_slug, user_id, user_email, action, object_key, before_value, after_value, endpoint, meta from audit_event where restaurant_slug=$1";
+      const p = [R];
+      if (from) { q += ` and ts >= $${p.length + 1}::timestamptz`; p.push(from); }
+      if (to) { q += ` and ts <= $${p.length + 1}::timestamptz`; p.push(to); }
+      if (user) { q += ` and lower(user_email)= $${p.length + 1}`; p.push(user); }
+      if (action) { q += ` and action = $${p.length + 1}`; p.push(action); }
+      q += ` order by ts desc limit $${p.length + 1}`; p.push(limit);
+      const rows = await sql(q, p);
+      return send(res, 200, { rows });
+    }
+
+    if (url.pathname === "/api/state") {
+      const day = url.searchParams.get("day") ?? "";
+      if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+      if (req.method === "GET") {
+        const rows = await sql(
+          `select line_id, x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked, updated_at
+             from prep_line_state where restaurant_slug=$1 and day = $2`, [R, day]);
+        const lines = {};
+        for (const r of rows) { const { line_id, ...rest } = r; lines[line_id] = rest; }
+        return send(res, 200, { day, lines });
+      }
+      if (req.method === "PUT") {
+        if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
+        const isKock = a.current.role === "kock";
+        if (isKock && day !== todaySE()) return send(res, 403, { error: "Kock får bara uppdatera dagens prep (bocka av/kommentar). Använd förslag för imorgon." });
+        const body = await parseJson(req);
+        const entries = Object.entries(body.lines ?? {}).slice(0, 500);
+        for (const [id, s] of entries) {
+          if (typeof id !== "string" || id.length > 40) continue;
+          const prevRows = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked
+                                     from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`, [R, day, id]);
+          const prev = prevRows[0] || null;
+          let next;
+          if (isKock) {
+            next = {
+              x: prev ? !!prev.x : false,
+              sats: prev ? prev.sats : null,
+              gor: prev ? String(prev.gor || "") : "",
+              kommentar: String(s.kommentar ?? "").slice(0, 500),
+              best_on: prev ? !!prev.best_on : false,
+              best_lev: prev ? String(prev.best_lev || "") : "",
+              best_forp: prev ? String(prev.best_forp || "") : "",
+              best_antal: prev ? Number(prev.best_antal) || 0 : 0,
+              checked: !!s.checked,
+              best_ravara: prev ? String(prev.best_ravara || "") : ""
+            };
+          } else {
+            next = { x: !!s.x, sats: s.sats == null || s.sats === "" ? null : Number(s.sats), gor: String(s.gor ?? "").slice(0, 500), kommentar: String(s.kommentar ?? "").slice(0, 500), best_on: !!s.best_on, best_lev: String(s.best_lev ?? "").slice(0, 80), best_forp: String(s.best_forp ?? "").slice(0, 120), best_antal: Number(s.best_antal) || 0, checked: !!s.checked, best_ravara: String(s.best_ravara ?? "").slice(0, 120) };
+          }
+          await sql(
+            `insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, updated_at)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
+             on conflict (restaurant_slug, day, line_id) do update set x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar,
+               best_on=excluded.best_on, best_lev=excluded.best_lev, best_forp=excluded.best_forp, best_antal=excluded.best_antal,
+               checked=excluded.checked, best_ravara=excluded.best_ravara, updated_at=now()`,
+            [R, day, id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara]);
+          await audit(a, R, "state.upsert", `${day}:${id}`, ep, prev, next);
+        }
+        return send(res, 200, { ok: true, saved: entries.length });
+      }
+      if (req.method === "DELETE") {
+        if (!(await needRole(req, res, ["admin", "chef"]))) return;
+        const prev = await sql("select line_id, x, sats::float8 as sats, gor, kommentar, checked from prep_line_state where restaurant_slug=$1 and day=$2", [R, day]);
+        await sql("delete from prep_line_state where restaurant_slug=$1 and day = $2", [R, day]);
+        await audit(a, R, "state.delete-day", day, ep, { rows: prev }, { rows: [] });
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/suggestions") {
+      const day = url.searchParams.get("day") ?? "";
+      if (req.method === "GET") {
+        if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
+        if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+        const status = String(url.searchParams.get("status") || "").trim();
+        const params = [R, day];
+        let q = `select id, target_day, line_id, x, sats::float8 as sats, gor, kommentar, status,
+                        suggested_by, suggested_email, suggested_at,
+                        decided_by, decided_email, decided_at, decision_note
+                 from prep_suggestion where restaurant_slug=$1 and target_day=$2`;
+        if (a.current.role === "kock") {
+          q += ` and suggested_by=$3`;
+          params.push(a.user.id);
+        }
+        if (status && ["pending", "accepted", "rejected"].includes(status)) {
+          q += ` and status=$${params.length + 1}`;
+          params.push(status);
+        }
+        q += " order by suggested_at desc, id desc limit 500";
+        const rows = await sql(q, params);
+        return send(res, 200, { day, tomorrow: tomorrowSE(), rows });
+      }
+      if (req.method === "PUT") {
+        if (!(await needRole(req, res, ["kock"]))) return;
+        const body = await parseJson(req);
+        const target = String(body.day || tomorrowSE());
+        if (!DAY.test(target)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+        if (target !== tomorrowSE()) return send(res, 400, { error: "Förslag får bara gälla imorgon" });
+        const entries = Object.entries(body.lines ?? {}).slice(0, 200);
+        let saved = 0;
+        for (const [id, s] of entries) {
+          if (typeof id !== "string" || id.length > 40) continue;
+          const x = s.x == null ? true : !!s.x;
+          if (!x) {
+            const gone = await sql(`delete from prep_suggestion where restaurant_slug=$1 and target_day=$2 and line_id=$3 and suggested_by=$4 and status='pending' returning id`,
+              [R, target, id, a.user.id]);
+            if (gone.length) await audit(a, R, "suggestion.withdraw", `${target}:${id}`, ep, null, { withdrawn: true });
+            continue;
+          }
+          const next = {
+            x: true,
+            sats: s.sats == null || s.sats === "" ? null : Number(s.sats),
+            gor: String(s.gor ?? "").slice(0, 500),
+            kommentar: String(s.kommentar ?? "").slice(0, 500)
+          };
+          if (next.sats != null && !Number.isFinite(next.sats)) return send(res, 400, { error: "Ogiltigt satsvärde" });
+          const prev = await sql(`select id, x, sats::float8 as sats, gor, kommentar from prep_suggestion
+                                  where restaurant_slug=$1 and target_day=$2 and line_id=$3 and suggested_by=$4 and status='pending'`,
+            [R, target, id, a.user.id]);
+          if (prev.length) {
+            await sql(`update prep_suggestion set x=$3, sats=$4, gor=$5, kommentar=$6, suggested_at=now()
+                       where id=$1 and restaurant_slug=$2 and status='pending'`,
+              [prev[0].id, R, next.x, next.sats, next.gor, next.kommentar]);
+          } else {
+            await sql(`insert into prep_suggestion (restaurant_slug, target_day, line_id, x, sats, gor, kommentar, status, suggested_by, suggested_email, suggested_at)
+                       values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,now())`,
+              [R, target, id, next.x, next.sats, next.gor, next.kommentar, a.user.id, a.user.email]);
+          }
+          await audit(a, R, "suggestion.upsert", `${target}:${id}`, ep, prev[0] || null, next);
+          saved += 1;
+        }
+        return send(res, 200, { ok: true, day: target, saved });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/suggestions/decide" && req.method === "POST") {
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      const body = await parseJson(req);
+      const id = Number(body.id);
+      const decision = String(body.decision || "");
+      const note = String(body.note || "").slice(0, 500);
+      if (!Number.isFinite(id) || id < 1) return send(res, 400, { error: "id krävs" });
+      if (!["accept", "reject"].includes(decision)) return send(res, 400, { error: "decision=accept|reject krävs" });
+      const rows = await sql(`select * from prep_suggestion where restaurant_slug=$1 and id=$2`, [R, id]);
+      if (!rows.length) return send(res, 404, { error: "Förslaget hittades inte" });
+      const sug = rows[0];
+      if (sug.status !== "pending") return send(res, 409, { error: "Förslaget är redan beslutat" });
+      const status = decision === "accept" ? "accepted" : "rejected";
+      if (decision === "accept") {
+        const prevState = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked
+                                     from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`, [R, sug.target_day, sug.line_id]);
+        const prev = prevState[0] || null;
+        const next = {
+          x: !!sug.x,
+          sats: sug.sats == null ? null : Number(sug.sats),
+          gor: String(sug.gor || ""),
+          kommentar: String(sug.kommentar || "") || (prev ? String(prev.kommentar || "") : ""),
+          best_on: prev ? !!prev.best_on : false,
+          best_lev: prev ? String(prev.best_lev || "") : "",
+          best_forp: prev ? String(prev.best_forp || "") : "",
+          best_antal: prev ? Number(prev.best_antal) || 0 : 0,
+          checked: prev ? !!prev.checked : false,
+          best_ravara: prev ? String(prev.best_ravara || "") : ""
+        };
+        await sql(`insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, updated_at)
+                   values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
+                   on conflict (restaurant_slug, day, line_id) do update set
+                     x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar, updated_at=now()`,
+          [R, sug.target_day, sug.line_id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara]);
+        await audit(a, R, "suggestion.accept.apply", `${sug.target_day}:${sug.line_id}`, ep, prev, next, { suggestionId: id });
+      }
+      await sql(`update prep_suggestion set status=$3, decided_by=$4, decided_email=$5, decided_at=now(), decision_note=$6
+                 where restaurant_slug=$1 and id=$2`, [R, id, status, a.user.id, a.user.email, note]);
+      await audit(a, R, decision === "accept" ? "suggestion.accept" : "suggestion.reject", `${sug.target_day}:${sug.line_id}`, ep,
+        { status: "pending", suggested_by: sug.suggested_by, suggested_email: sug.suggested_email },
+        { status, note, decided_by: a.user.id, decided_email: a.user.email },
+        { suggestionId: id });
+      return send(res, 200, { ok: true, id, status });
+    }
+
+    if (url.pathname === "/api/defaults") {
+      if (req.method === "GET") {
+        const rows = await sql("select line_id, best_on, best_ravara, best_lev, best_forp, sats::float8 as sats, updated_at from prep_line_default where restaurant_slug=$1", [R]);
+        const lines = {};
+        for (const r of rows) { const { line_id, ...rest } = r; lines[line_id] = rest; }
+        return send(res, 200, { lines });
+      }
+      if (!(await needAdminPin(req, res))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        const entries = Object.entries(body.lines ?? {}).slice(0, 500);
+        for (const [id, s] of entries) {
+          if (typeof id !== "string" || id.length > 40) continue;
+          const prevRows = await sql("select best_on, best_lev, best_forp, best_ravara, sats::float8 as sats from prep_line_default where restaurant_slug=$1 and line_id=$2", [R, id]);
+          const next = { best_on: !!s.best_on, best_lev: String(s.best_lev ?? "").slice(0, 80), best_forp: String(s.best_forp ?? "").slice(0, 120), best_ravara: String(s.best_ravara ?? "").slice(0, 120), sats: s.sats == null || s.sats === "" || !(Number(s.sats) > 0) ? null : Number(s.sats) };
+          await sql(
+            `insert into prep_line_default (restaurant_slug, line_id, best_on, best_lev, best_forp, best_ravara, sats, updated_at) values ($1,$2,$3,$4,$5,$6,$7,now())
+             on conflict (restaurant_slug, line_id) do update set best_on=excluded.best_on, best_lev=excluded.best_lev, best_forp=excluded.best_forp, best_ravara=excluded.best_ravara, sats=excluded.sats, updated_at=now()`,
+            [R, id, next.best_on, next.best_lev, next.best_forp, next.best_ravara, next.sats]);
+          await audit(a, R, "defaults.upsert", id, ep, prevRows[0] || null, next);
+        }
+        return send(res, 200, { ok: true, saved: entries.length });
+      }
+      if (req.method === "DELETE") {
+        const id = url.searchParams.get("line_id") ?? "";
+        if (!id || id.length > 40) return send(res, 400, { error: "line_id krävs" });
+        const prevRows = await sql("select best_on, best_lev, best_forp, best_ravara, sats::float8 as sats from prep_line_default where restaurant_slug=$1 and line_id=$2", [R, id]);
+        await sql("delete from prep_line_default where restaurant_slug=$1 and line_id = $2", [R, id]);
+        await audit(a, R, "defaults.delete", id, ep, prevRows[0] || null, null);
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/stock") {
+      const day = url.searchParams.get("day") ?? "";
+      if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+      if (req.method === "GET") {
+        const rows = await sql("select ravara, mangd::float8 as mangd, enhet from stock_line where restaurant_slug=$1 and day = $2", [R, day]);
+        const lines = {};
+        for (const r of rows) lines[r.ravara] = { mangd: r.mangd, enhet: r.enhet };
+        return send(res, 200, { day, lines });
+      }
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        const entries = Object.entries(body.lines ?? {}).slice(0, 500);
+        for (const [name, s] of entries) {
+          if (typeof name !== "string" || !name || name.length > 120) continue;
+          const prevRows = await sql("select mangd::float8 as mangd, enhet from stock_line where restaurant_slug=$1 and day=$2 and ravara=$3", [R, day, name]);
+          if (s == null || !Number.isFinite(Number(s.mangd)) || s.mangd === "" || s.mangd === null) {
+            await sql("delete from stock_line where restaurant_slug=$1 and day = $2 and ravara = $3", [R, day, name]);
+            await audit(a, R, "stock.delete", `${day}:${name}`, ep, prevRows[0] || null, null);
+            continue;
+          }
+          const next = { mangd: Math.max(0, Number(s.mangd)), enhet: String(s.enhet ?? "").slice(0, 20) };
+          await sql(
+            `insert into stock_line (restaurant_slug, day, ravara, mangd, enhet, updated_at) values ($1,$2,$3,$4,$5, now())
+             on conflict (restaurant_slug, day, ravara) do update set mangd=excluded.mangd, enhet=excluded.enhet, updated_at=now()`,
+            [R, day, name, next.mangd, next.enhet]);
+          await audit(a, R, "stock.upsert", `${day}:${name}`, ep, prevRows[0] || null, next);
+        }
+        return send(res, 200, { ok: true, saved: entries.length });
+      }
+      if (req.method === "DELETE") {
+        const prev = await sql("select ravara, mangd::float8 as mangd, enhet from stock_line where restaurant_slug=$1 and day=$2", [R, day]);
+        await sql("delete from stock_line where restaurant_slug=$1 and day = $2", [R, day]);
+        await audit(a, R, "stock.delete-day", day, ep, { rows: prev }, { rows: [] });
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/buffers") {
+      if (req.method === "GET") {
+        const rows = await sql("select ravara, buffer_pct::float8 as pct from ravara_setting where restaurant_slug=$1 and buffer_pct > 0", [R]);
+        const buffers = {};
+        for (const r of rows) buffers[r.ravara] = r.pct;
+        return send(res, 200, { buffers });
+      }
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        const entries = Object.entries(body.buffers ?? {}).slice(0, 500);
+        for (const [name, v] of entries) {
+          if (typeof name !== "string" || !name || name.length > 120) continue;
+          const prevRows = await sql("select buffer_pct::float8 as pct from ravara_setting where restaurant_slug=$1 and ravara=$2", [R, name]);
+          const pct = v == null || v === "" ? 0 : Math.min(500, Math.max(0, Number(v) || 0));
+          if (pct > 0) {
+            await sql(
+              `insert into ravara_setting (restaurant_slug, ravara, buffer_pct, updated_at) values ($1,$2,$3, now())
+               on conflict (restaurant_slug, ravara) do update set buffer_pct=excluded.buffer_pct, updated_at=now()`, [R, name, pct]);
+            await audit(a, R, "buffer.upsert", name, ep, prevRows[0] || null, { pct });
+          } else {
+            await sql("delete from ravara_setting where restaurant_slug=$1 and ravara = $2", [R, name]);
+            await audit(a, R, "buffer.delete", name, ep, prevRows[0] || null, null);
+          }
+        }
+        return send(res, 200, { ok: true, saved: entries.length });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/orderlog") {
+      if (req.method === "GET" && url.searchParams.get("days")) {
+        const rows = await sql("select day::text as day, count(*)::int as n from order_log where restaurant_slug=$1 group by day order by day desc limit 60", [R]);
+        return send(res, 200, { days: rows.map((r) => r.day) });
+      }
+      const day = url.searchParams.get("day") ?? "";
+      if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+      if (req.method === "GET") {
+        const rows = await sql("select lev, produkt, antal::float8 as antal from order_log where restaurant_slug=$1 and day = $2 order by lev, produkt", [R, day]);
+        return send(res, 200, { day, lines: rows });
+      }
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        const entries = (Array.isArray(body.lines) ? body.lines : []).slice(0, 500);
+        for (const e of entries) {
+          const lev = String(e?.lev ?? "").slice(0, 80), produkt = String(e?.produkt ?? "").trim().slice(0, 120);
+          if (!lev || !produkt) continue;
+          const prevRows = await sql("select antal::float8 as antal from order_log where restaurant_slug=$1 and day=$2 and lev=$3 and produkt=$4", [R, day, lev, produkt]);
+          const key = `${day}:${lev}:${produkt}`;
+          if (e.antal == null || e.antal === "" || !Number.isFinite(Number(e.antal)) || Number(e.antal) < 0) {
+            await sql("delete from order_log where restaurant_slug=$1 and day = $2 and lev = $3 and produkt = $4", [R, day, lev, produkt]);
+            await audit(a, R, "orderlog.delete", key, ep, prevRows[0] || null, null);
+            continue;
+          }
+          const next = { antal: Number(e.antal) };
+          await sql(
+            `insert into order_log (restaurant_slug, day, lev, produkt, antal, updated_at) values ($1,$2,$3,$4,$5, now())
+             on conflict (restaurant_slug, day, lev, produkt) do update set antal=excluded.antal, updated_at=now()`,
+            [R, day, lev, produkt, next.antal]);
+          await audit(a, R, "orderlog.upsert", key, ep, prevRows[0] || null, next);
+        }
+        return send(res, 200, { ok: true, saved: entries.length });
+      }
+      if (req.method === "DELETE") {
+        const prev = await sql("select lev, produkt, antal::float8 as antal from order_log where restaurant_slug=$1 and day=$2", [R, day]);
+        await sql("delete from order_log where restaurant_slug=$1 and day = $2", [R, day]);
+        await audit(a, R, "orderlog.delete-day", day, ep, { rows: prev }, { rows: [] });
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/config") {
+      const key = (url.searchParams.get("key") ?? "").trim();
+      if (!["layout", "suppliers", "thresholds", "std", "session"].includes(key)) return send(res, 400, { error: "key=layout|suppliers|thresholds|std|session krävs" });
+      const cur = async () => {
+        const rows = await sql("select value, updated_at from app_config where restaurant_slug=$1 and key = $2", [R, key]);
+        return rows.length ? { value: rows[0].value, version: new Date(rows[0].updated_at).getTime() } : { value: null, version: null };
+      };
+      if (req.method === "GET") return send(res, 200, { key, ...(await cur()) });
+      if (!(await needAdminPin(req, res))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        if (body.value == null || typeof body.value !== "object") return send(res, 400, { error: "value krävs" });
+        if (key === "session") {
+          const abs = Number(body.value.absoluteHours), idle = Number(body.value.idleMinutes);
+          if (!(abs >= 1 && abs <= 168) || !(idle >= 5 && idle <= 24 * 60)) return send(res, 400, { error: "session: absoluteHours 1-168, idleMinutes 5-1440" });
+          body.value = { absoluteHours: Math.round(abs), idleMinutes: Math.round(idle) };
+        }
+        const before = await cur();
+        if (body.base !== undefined && before.version !== body.base) return send(res, 409, { error: "Någon annan hann ändra först", key, ...before });
+        await sql(
+          `insert into app_config (restaurant_slug, key, value, updated_at) values ($1,$2,$3::jsonb, clock_timestamp())
+           on conflict (restaurant_slug, key) do update set value=excluded.value, updated_at=clock_timestamp()`, [R, key, JSON.stringify(body.value)]);
+        const after = await cur();
+        await audit(a, R, `config.${key}.upsert`, key, ep, before.value, after.value);
+        return send(res, 200, { ok: true, ...after });
+      }
+      if (req.method === "DELETE") {
+        const before = await cur();
+        await sql("delete from app_config where restaurant_slug=$1 and key = $2", [R, key]);
+        await audit(a, R, `config.${key}.delete`, key, ep, before.value, null);
+        return send(res, 200, { ok: true, version: null });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    return send(res, 404, { error: "not found" });
+  } catch (e) {
+    console.error(e);
+    send(res, 500, { error: "serverfel" });
+  }
+});
+
+server.listen(PORT, "0.0.0.0", () => console.log(`Powr prototyp-app på http://localhost:${PORT}`));
