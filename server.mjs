@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
-import { sql, dbBackend } from "./db.mjs";
+import { sql, dbBackend, getDatabaseUrl, getDeclaredDatabase } from "./db.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = join(ROOT, "public", "index.html");
@@ -331,6 +331,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === "/api/health" && req.method === "GET") {
       // Probe DB lightly so hosting issues show up without requiring login.
+      // Never include connection strings — only whether the platform injected a URL.
+      const declared = await getDeclaredDatabase();
+      const databaseUrlSet = getDatabaseUrl() !== "";
       let db = dbBackend();
       let migrate = "skipped";
       try {
@@ -342,9 +345,9 @@ const server = http.createServer(async (req, res) => {
         }
       } catch (e) {
         console.error("health db probe failed:", e?.message || e);
-        return send(res, 500, { ok: false, db, migrate: "error", error: "serverfel" });
+        return send(res, 500, { ok: false, db, declared, databaseUrlSet, migrate: "error", error: "serverfel" });
       }
-      return send(res, 200, { ok: true, db, migrate });
+      return send(res, 200, { ok: true, db, declared, databaseUrlSet, migrate });
     }
 
     const a = await needAuth(req, res);

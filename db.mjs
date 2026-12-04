@@ -6,18 +6,41 @@ import pg from "pg";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = join(ROOT, "migrations");
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
+const APP_CONFIG_PATH = join(ROOT, "cursor-app.json");
+
 let pool;
 let local;
 let logged = false;
 let migrated;
 let migratePromise;
+let declaredDatabase;
 
 function logBackend(kind) {
   if (logged) return;
   logged = true;
   // Never log connection strings or credentials.
   console.log(`Powr DB: ${kind}`);
+}
+
+/** Read URL at call time (never cache empty from early import). Never log the value. */
+export function getDatabaseUrl() {
+  const keys = ["DATABASE_URL", "POSTGRES_URL", "POSTGRES_DATABASE_URL"];
+  for (const key of keys) {
+    const v = process.env[key]?.trim();
+    if (v) return v;
+  }
+  return "";
+}
+
+export async function getDeclaredDatabase() {
+  if (declaredDatabase !== undefined) return declaredDatabase;
+  try {
+    const raw = JSON.parse(await readFile(APP_CONFIG_PATH, "utf8"));
+    declaredDatabase = raw?.database === "postgres" ? "postgres" : null;
+  } catch {
+    declaredDatabase = null;
+  }
+  return declaredDatabase;
 }
 
 /** Split SQL into statements; respects '--' comments, quotes, and $tag$ dollar quotes (for DO blocks). */
@@ -85,7 +108,7 @@ async function migrationFiles() {
 }
 
 /** Apply pending migrations on Postgres (also runs at build). Safe to call repeatedly. */
-async function ensurePostgresMigrated() {
+async function ensurePostgresMigrated(databaseUrl) {
   if (migrated) return;
   if (migratePromise) return migratePromise;
   migratePromise = (async () => {
@@ -134,8 +157,9 @@ async function ensurePostgresMigrated() {
 }
 
 export async function sql(text, params = []) {
+  const databaseUrl = getDatabaseUrl();
   if (databaseUrl !== "") {
-    await ensurePostgresMigrated();
+    await ensurePostgresMigrated(databaseUrl);
     pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
     logBackend("postgres (DATABASE_URL)");
     return (await pool.query(text, params)).rows;
@@ -149,7 +173,7 @@ export async function sql(text, params = []) {
 }
 
 export function dbBackend() {
-  return databaseUrl !== "" ? "postgres" : "pglite";
+  return getDatabaseUrl() !== "" ? "postgres" : "pglite";
 }
 
 async function startLocal() {
