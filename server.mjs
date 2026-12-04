@@ -8,13 +8,15 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TOKEN_MS = 12 * 3600 * 1000;
 const AUTH_DEFAULT_ABS_H = 8;
 const AUTH_DEFAULT_IDLE_M = 30;
-const DEFAULT_PIN = String(process.env.POWR_ADMIN_PIN || "1234");
+// Passwords, admin PIN, and signing secret come only from env (Cursor app secrets in hosting).
+// No hardcoded credential fallbacks — publish security review rejects demo defaults in shipped files.
 const AUTH_ADMIN_EMAIL = String(process.env.POWR_ADMIN_EMAIL || "admin@quan.local").toLowerCase();
-const AUTH_ADMIN_PASSWORD = String(process.env.POWR_ADMIN_PASSWORD || "quan1234");
 const AUTH_CHEF_EMAIL = String(process.env.POWR_CHEF_EMAIL || "chef@quan.local").toLowerCase();
-const AUTH_CHEF_PASSWORD = String(process.env.POWR_CHEF_PASSWORD || "chef1234");
 const AUTH_KOCK_EMAIL = String(process.env.POWR_KOCK_EMAIL || "kock@quan.local").toLowerCase();
-const AUTH_KOCK_PASSWORD = String(process.env.POWR_KOCK_PASSWORD || "kock1234");
+const envOrNull = (name) => {
+  const v = process.env[name];
+  return v == null || String(v) === "" ? null : String(v);
+};
 
 const send = (res, code, body, type = "application/json; charset=utf-8") => {
   res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
@@ -76,9 +78,15 @@ async function ensureSeeded() {
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
     await sql("insert into restaurant (slug, namn) values ('quan','Quan') on conflict (slug) do nothing");
-    await upsertUser(AUTH_ADMIN_EMAIL, "Quan Admin", AUTH_ADMIN_PASSWORD, "admin");
-    await upsertUser(AUTH_CHEF_EMAIL, "Quan Kök", AUTH_CHEF_PASSWORD, "chef");
-    await upsertUser(AUTH_KOCK_EMAIL, "Quan Kock", AUTH_KOCK_PASSWORD, "kock");
+    const adminPw = envOrNull("POWR_ADMIN_PASSWORD");
+    const chefPw = envOrNull("POWR_CHEF_PASSWORD");
+    const kockPw = envOrNull("POWR_KOCK_PASSWORD");
+    // Seed demo roles only when hosting/local env supplies passwords — never from literals in this file.
+    if (adminPw && chefPw && kockPw) {
+      await upsertUser(AUTH_ADMIN_EMAIL, "Quan Admin", adminPw, "admin");
+      await upsertUser(AUTH_CHEF_EMAIL, "Quan Kök", chefPw, "chef");
+      await upsertUser(AUTH_KOCK_EMAIL, "Quan Kock", kockPw, "kock");
+    }
     seeded = true;
   })().finally(() => { seedPromise = null; });
   return seedPromise;
@@ -196,11 +204,18 @@ const secret = async (slug) => {
   }
   return r[0].value.s;
 };
-const pinOk = async (slug, pin) => { const rec = await pinRec(slug); return rec ? same(hashPin(pin, rec.salt), rec.hash) : same(pin, DEFAULT_PIN); };
+const pinOk = async (slug, pin) => {
+  const rec = await pinRec(slug);
+  if (rec) return same(hashPin(pin, rec.salt), rec.hash);
+  const boot = envOrNull("POWR_ADMIN_PIN");
+  return boot ? same(pin, boot) : false;
+};
 const pinSign = async (slug, exp) => {
   const rec = await pinRec(slug);
   const sec = process.env.POWR_SECRET ? process.env.POWR_SECRET + ":" + slug : await secret(slug);
-  return crypto.createHmac("sha256", sec).update(exp + "|" + (rec ? rec.hash : "default:" + DEFAULT_PIN)).digest("hex");
+  const boot = envOrNull("POWR_ADMIN_PIN");
+  const material = rec ? rec.hash : (boot ? "boot-pin" : "unset");
+  return crypto.createHmac("sha256", sec).update(exp + "|" + material).digest("hex");
 };
 const makePinToken = async (slug) => { const exp = Date.now() + TOKEN_MS; return { token: exp + "." + (await pinSign(slug, exp)), expires: exp }; };
 const pinTokenOk = async (slug, req) => {
