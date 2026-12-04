@@ -81,11 +81,18 @@ async function ensureSeeded() {
     const adminPw = envOrNull("POWR_ADMIN_PASSWORD");
     const chefPw = envOrNull("POWR_CHEF_PASSWORD");
     const kockPw = envOrNull("POWR_KOCK_PASSWORD");
-    // Seed demo roles only when hosting/local env supplies passwords — never from literals in this file.
-    if (adminPw && chefPw && kockPw) {
-      await upsertUser(AUTH_ADMIN_EMAIL, "Quan Admin", adminPw, "admin");
-      await upsertUser(AUTH_CHEF_EMAIL, "Quan Kök", chefPw, "chef");
-      await upsertUser(AUTH_KOCK_EMAIL, "Quan Kock", kockPw, "kock");
+    // Seed roles only when hosting/local env supplies passwords — never from literals in this file.
+    // Seed each role independently so one failure cannot block login for the others (was returning serverfel).
+    const jobs = [];
+    if (adminPw) jobs.push(["admin", AUTH_ADMIN_EMAIL, "Quan Admin", adminPw]);
+    if (chefPw) jobs.push(["chef", AUTH_CHEF_EMAIL, "Quan Kök", chefPw]);
+    if (kockPw) jobs.push(["kock", AUTH_KOCK_EMAIL, "Quan Kock", kockPw]);
+    for (const [role, email, namn, pw] of jobs) {
+      try {
+        await upsertUser(email, namn, pw, role);
+      } catch (e) {
+        console.error(`seed user failed (${role}):`, e?.message || e);
+      }
     }
     seeded = true;
   })().finally(() => { seedPromise = null; });
