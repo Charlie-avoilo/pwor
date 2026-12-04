@@ -1,8 +1,12 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { sql, dbBackend } from "./db.mjs";
 
+const ROOT = dirname(fileURLToPath(import.meta.url));
+const INDEX_HTML = join(ROOT, "public", "index.html");
 const PORT = Number(process.env.PORT || 8787);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TOKEN_MS = 12 * 3600 * 1000;
@@ -323,11 +327,24 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      return send(res, 200, await readFile("public/index.html", "utf8"), "text/html; charset=utf-8");
+      return send(res, 200, await readFile(INDEX_HTML, "utf8"), "text/html; charset=utf-8");
     }
     if (url.pathname === "/api/health" && req.method === "GET") {
-      // No secrets: only which backend is active (postgres when DATABASE_URL is set by hosting).
-      return send(res, 200, { ok: true, db: dbBackend() });
+      // Probe DB lightly so hosting issues show up without requiring login.
+      let db = dbBackend();
+      let migrate = "skipped";
+      try {
+        if (db === "postgres") {
+          await sql("select 1 as ok");
+          migrate = "ok";
+        } else {
+          migrate = "pglite";
+        }
+      } catch (e) {
+        console.error("health db probe failed:", e?.message || e);
+        return send(res, 500, { ok: false, db, migrate: "error", error: "serverfel" });
+      }
+      return send(res, 200, { ok: true, db, migrate });
     }
 
     const a = await needAuth(req, res);
