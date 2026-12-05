@@ -3,9 +3,13 @@ const H = process.env.POWR_TEST_URL || "http://127.0.0.1:8795";
 const ADMIN_PW = process.env.POWR_ADMIN_PASSWORD;
 const CHEF_PW = process.env.POWR_CHEF_PASSWORD;
 const KOCK_PW = process.env.POWR_KOCK_PASSWORD;
-const ADMIN_PIN = process.env.POWR_ADMIN_PIN || "1234";
-if (!ADMIN_PW || !CHEF_PW || !KOCK_PW) {
-  console.error("Need POWR_ADMIN_PASSWORD, POWR_CHEF_PASSWORD, POWR_KOCK_PASSWORD");
+const ADMIN_PIN = process.env.POWR_ADMIN_PIN;
+if (!ADMIN_PW || !CHEF_PW || !KOCK_PW || !ADMIN_PIN) {
+  console.error("Need POWR_ADMIN_PASSWORD, POWR_CHEF_PASSWORD, POWR_KOCK_PASSWORD, POWR_ADMIN_PIN (no defaults)");
+  process.exit(2);
+}
+if (!/^\d{6,12}$/.test(ADMIN_PIN)) {
+  console.error("POWR_ADMIN_PIN must be 6-12 digits");
   process.exit(2);
 }
 

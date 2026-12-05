@@ -285,12 +285,32 @@ async function needRole(req, res, roles) {
   return a;
 }
 
-// PIN per tenant
+// PIN per tenant — never ship/fallback to 1234 or other short defaults.
+const WEAK_PINS = new Set(["012345", "123456", "654321", "123123", "111111", "000000", "999999"]);
+const pinStrengthError = (pin) => {
+  const np = String(pin ?? "");
+  if (!/^\d{6,12}$/.test(np)) return "PIN ska vara 6-12 siffror";
+  if (/^(\d)\1+$/.test(np) || WEAK_PINS.has(np)) return "Välj en starkare PIN";
+  return null;
+};
 const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString("hex");
 const pinRec = async (slug) => {
   const r = await sql("select value from app_config where restaurant_slug=$1 and key='_admin_pin'", [slug]);
   return r.length ? r[0].value : null;
 };
+/** Strong POWR_ADMIN_PIN from env, or null (Admin unlock disabled). Never accepts weak/short values. */
+const bootAdminPin = () => {
+  const boot = envOrNull("POWR_ADMIN_PIN");
+  if (!boot) return null;
+  const err = pinStrengthError(boot);
+  if (err) {
+    console.error(`POWR_ADMIN_PIN rejected (${err}). Admin unlock disabled until a strong secret is set.`);
+    return null;
+  }
+  return boot;
+};
+const ADMIN_PIN_MISSING_SV =
+  "Admin-PIN saknas eller är för svag. Sätt Cursor Secret POWR_ADMIN_PIN (6–12 siffror, ingen enkel serie) och starta om appen.";
 const secret = async (slug) => {
   let r = await sql("select value from app_config where restaurant_slug=$1 and key='_secret'", [slug]);
   if (!r.length) {
@@ -304,13 +324,13 @@ const secret = async (slug) => {
 const pinOk = async (slug, pin) => {
   const rec = await pinRec(slug);
   if (rec) return same(hashPin(pin, rec.salt), rec.hash);
-  const boot = envOrNull("POWR_ADMIN_PIN");
+  const boot = bootAdminPin();
   return boot ? same(pin, boot) : false;
 };
 const pinSign = async (slug, exp) => {
   const rec = await pinRec(slug);
   const sec = process.env.POWR_SECRET ? process.env.POWR_SECRET + ":" + slug : await secret(slug);
-  const boot = envOrNull("POWR_ADMIN_PIN");
+  const boot = bootAdminPin();
   const material = rec ? rec.hash : (boot ? "boot-pin" : "unset");
   return crypto.createHmac("sha256", sec).update(exp + "|" + material).digest("hex");
 };
@@ -491,6 +511,11 @@ const server = http.createServer(async (req, res) => {
       const f = fails.get(failKey) ?? { n: 0, until: 0 };
       if (f.until > Date.now()) return send(res, 429, { error: "För många försök. Vänta några minuter." });
       const body = await parseJson(req);
+      const hasStored = !!(await pinRec(R));
+      const hasBoot = !!bootAdminPin();
+      if (!hasStored && !hasBoot) {
+        return send(res, 503, { error: ADMIN_PIN_MISSING_SV, pinConfigured: false });
+      }
       if (!(await pinOk(R, String(body.pin ?? "")))) {
         f.n += 1; if (f.n >= 5) { f.until = Date.now() + 15 * 60 * 1000; f.n = 0; }
         fails.set(failKey, f);
@@ -498,20 +523,20 @@ const server = http.createServer(async (req, res) => {
       }
       fails.delete(failKey);
       await audit(a, R, "admin.pin.login", "pin", ep, null, { ok: true });
-      return send(res, 200, { ...(await makePinToken(R)), defaultPin: !(await pinRec(R)) });
+      // fromEnv: unlock via POWR_ADMIN_PIN until a hashed PIN is saved in Admin.
+      return send(res, 200, { ...(await makePinToken(R)), fromEnv: !hasStored && hasBoot });
     }
     if (url.pathname === "/api/admin/status" && req.method === "GET") {
       if (!(await needAdminPin(req, res))) return;
-      return send(res, 200, { ok: true, defaultPin: !(await pinRec(R)) });
+      const hasStored = !!(await pinRec(R));
+      return send(res, 200, { ok: true, fromEnv: !hasStored && !!bootAdminPin(), pinConfigured: hasStored || !!bootAdminPin() });
     }
     if (url.pathname === "/api/admin/pin" && req.method === "POST") {
       if (!(await needAdminPin(req, res))) return;
       const body = await parseJson(req);
       const np = String(body.newPin ?? "");
-      if (!/^\d{6,12}$/.test(np)) return send(res, 400, { error: "PIN ska vara 6-12 siffror" });
-      if (/^(\d)\1+$/.test(np) || np === "123456" || np === "654321") {
-        return send(res, 400, { error: "Välj en starkare PIN" });
-      }
+      const strength = pinStrengthError(np);
+      if (strength) return send(res, 400, { error: strength });
       const prev = await pinRec(R);
       const salt = crypto.randomBytes(16).toString("hex");
       const next = { salt, hash: hashPin(np, salt) };
@@ -1045,6 +1070,9 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Powr prototyp-app på http://localhost:${PORT}`);
+  if (!bootAdminPin()) {
+    console.warn("Admin unlock: " + ADMIN_PIN_MISSING_SV);
+  }
   pruneAuditEvents().catch((e) => console.error("audit prune on boot failed:", e?.message || e));
   setInterval(() => {
     pruneAuditEvents().catch((e) => console.error("audit prune daily failed:", e?.message || e));
