@@ -2219,7 +2219,7 @@ function admExpired(){ ADM.token=null; ADM.exp=0; ADM.msg='Sessionen gick ut. An
 function admLogout(){ ADM.token=null; ADM.exp=0; ADM.msg=''; admStore(); render(); }
 function pinGate(){
   return `<form class="card pingate" onsubmit="admLogin();return false"><h2 style="margin:0 0 4px">Admin</h2>
-    <div class="hint">Rader, leverantörer, standard och gränsvärden. Kräver PIN.</div>
+    <div class="hint">Rader, leverantörer, standard och gränsvärden. Kräver PIN från Cursor Secret <code>POWR_ADMIN_PIN</code> (6–12 siffror) eller en PIN du sparat här.</div>
     <input type="password" id="pinin" inputmode="numeric" autocomplete="off" aria-label="Admin-PIN" placeholder="PIN" autofocus>
     <div class="err" id="pinerr" role="alert">${esc(ADM.msg||'')}</div>
     <button class="btn" type="submit" style="width:100%">Öppna Admin</button>
@@ -2230,7 +2230,7 @@ async function admLogin(){
   if(!pin){ if(err) err.textContent='Skriv PIN.'; return; }
   try{
     const r=await afetch('api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin})});
-    if(r.ok){ const j=await r.json(); ADM.token=j.token; ADM.exp=j.expires; ADM.def=!!j.defaultPin; ADM.msg=''; admStore(); render(); return; }
+    if(r.ok){ const j=await r.json(); ADM.token=j.token; ADM.exp=j.expires; ADM.def=!!j.fromEnv; ADM.msg=''; admStore(); render(); return; }
     const j=await r.json().catch(()=>({})); if(err) err.textContent=j.error||'Fel PIN';
   }catch(e){ if(err) err.textContent='Kunde inte kontrollera PIN just nu.'; }
   const el=document.getElementById('pinin'); if(el){ el.value=''; el.focus(); }
@@ -2281,8 +2281,8 @@ function admSetSession(k,v){
 function adminPin(){
   const def=ADM.def, pol=sessPol();
   return `<div class="card" style="max-width:520px"><h3 style="margin:0 0 6px">Byt PIN</h3>
-    ${def?'<div class="stl todo" style="font-size:14px;margin-bottom:8px">Standard-PIN används fortfarande. Byt den nu.</div>':''}
-    <div class="hint">PIN ska vara 6-12 siffror. Den som har PIN kan ändra preplistans rader, leverantörer, standard och gränsvärden. Efter ett PIN-byte måste alla enheter logga in igen.</div>
+    ${def?'<div class="stl todo" style="font-size:14px;margin-bottom:8px">PIN kommer från Cursor Secret just nu. Spara en egen PIN här om du vill låsa den i databasen.</div>':''}
+    <div class="hint">PIN ska vara 6–12 siffror (ingen enkel serie). Den som har PIN kan ändra preplistans rader, leverantörer, standard och gränsvärden. Efter ett PIN-byte måste alla enheter ange PIN igen.</div>
     <label class="admf">Ny PIN <input type="password" id="pinnew" inputmode="numeric" autocomplete="new-password" aria-label="Ny PIN"></label>
     <label class="admf">Upprepa ny PIN <input type="password" id="pinnew2" inputmode="numeric" autocomplete="new-password" aria-label="Upprepa ny PIN"></label>
     <div id="pinmsg" class="hint" role="status" style="min-height:20px"></div>
