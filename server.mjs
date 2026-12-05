@@ -44,7 +44,8 @@ const send = (res, code, body, type = "application/json; charset=utf-8") => {
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=()",
   };
-  // SPA uses inline script/style in one HTML file; keep those, still lock framing and base URI.
+  // CSP: single-file SPA uses inline <script>/<style> and onclick handlers, so script-src/style-src
+  // still need 'unsafe-inline'. Tightening further would break the app without a larger rewrite.
   if (String(type).includes("text/html")) {
     headers["content-security-policy"] =
       "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; " +
@@ -466,6 +467,7 @@ const server = http.createServer(async (req, res) => {
                 "referrer-policy": "no-referrer",
                 "content-length": String(st.size),
               };
+              // Same CSP tradeoff as send(): inline handlers in HTML pages need 'unsafe-inline'.
               if (String(type).includes("text/html")) {
                 headers["content-security-policy"] =
                   "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; " +
@@ -1018,15 +1020,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === "/api/config") {
+      // Authenticated + tenant-scoped via needAuth (R). Kitchen keys are readable by any
+      // member so logged-in polling works; session/settings are admin-only.
       const key = (url.searchParams.get("key") ?? "").trim();
-      if (!["layout", "suppliers", "thresholds", "std", "session", "settings"].includes(key)) {
+      const kitchenKeys = ["layout", "suppliers", "thresholds", "std"];
+      const adminReadKeys = ["session", "settings"];
+      if (![...kitchenKeys, ...adminReadKeys].includes(key)) {
         return send(res, 400, { error: "key=layout|suppliers|thresholds|std|session|settings krävs" });
       }
       const cur = async () => {
         const rows = await sql("select value, updated_at from app_config where restaurant_slug=$1 and key = $2", [R, key]);
         return rows.length ? { value: rows[0].value, version: new Date(rows[0].updated_at).getTime() } : { value: null, version: null };
       };
-      if (req.method === "GET") return send(res, 200, { key, ...(await cur()) });
+      if (req.method === "GET") {
+        if (adminReadKeys.includes(key) && !(await needRole(req, res, ["admin"]))) return;
+        return send(res, 200, { key, ...(await cur()) });
+      }
       if (!(await needAdminPin(req, res))) return;
       if (req.method === "PUT") {
         const body = await parseJson(req);
