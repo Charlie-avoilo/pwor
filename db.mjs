@@ -19,7 +19,7 @@ function logBackend(kind) {
   if (logged) return;
   logged = true;
   // Never log connection strings or credentials.
-  console.log(`Powr DB: ${kind}`);
+  console.log(`PWOR DB: ${kind}`);
 }
 
 /** Read URL at call time (never cache empty from early import). Never log the value. */
