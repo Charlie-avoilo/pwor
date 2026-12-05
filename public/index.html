@@ -1917,7 +1917,7 @@ function adminPin(){
   const def=ADM.def, pol=sessPol();
   return `<div class="card" style="max-width:520px"><h3 style="margin:0 0 6px">Byt PIN</h3>
     ${def?'<div class="stl todo" style="font-size:14px;margin-bottom:8px">Standard-PIN används fortfarande. Byt den nu.</div>':''}
-    <div class="hint">PIN ska vara 4-12 siffror. Den som har PIN kan ändra preplistans rader, leverantörer, standard och gränsvärden. Efter ett PIN-byte måste alla enheter logga in igen.</div>
+    <div class="hint">PIN ska vara 6-12 siffror. Den som har PIN kan ändra preplistans rader, leverantörer, standard och gränsvärden. Efter ett PIN-byte måste alla enheter logga in igen.</div>
     <label class="admf">Ny PIN <input type="password" id="pinnew" inputmode="numeric" autocomplete="new-password" aria-label="Ny PIN"></label>
     <label class="admf">Upprepa ny PIN <input type="password" id="pinnew2" inputmode="numeric" autocomplete="new-password" aria-label="Upprepa ny PIN"></label>
     <div id="pinmsg" class="hint" role="status" style="min-height:20px"></div>
@@ -1932,7 +1932,7 @@ function adminPin(){
 }
 async function admPinSave(){
   const a=document.getElementById('pinnew').value, b=document.getElementById('pinnew2').value, m=document.getElementById('pinmsg');
-  if(!/^\d{4,12}$/.test(a)){ m.textContent='PIN ska vara 4-12 siffror.'; return; }
+  if(!/^\d{6,12}$/.test(a)){ m.textContent='PIN ska vara 6-12 siffror.'; return; }
   if(a!==b){ m.textContent='PIN-koderna är inte lika.'; return; }
   try{
     const r=await afetch('api/admin/pin',{method:'POST',headers:admHdr({'content-type':'application/json'}),body:JSON.stringify({newPin:a})});

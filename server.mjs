@@ -357,15 +357,17 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/api/admin/login" && req.method === "POST") {
       if (!(await needRole(req, res, ["admin"]))) return;
-      const ip = clientIp(req), f = fails.get(ip) ?? { n: 0, until: 0 };
+      // Throttle by IP + user so shared NATs cannot reset another admin's lockout.
+      const failKey = `pin:${clientIp(req)}:${a.user.id}:${R}`;
+      const f = fails.get(failKey) ?? { n: 0, until: 0 };
       if (f.until > Date.now()) return send(res, 429, { error: "För många försök. Vänta några minuter." });
       const body = await parseJson(req);
       if (!(await pinOk(R, String(body.pin ?? "")))) {
-        f.n += 1; if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
-        fails.set(ip, f);
+        f.n += 1; if (f.n >= 5) { f.until = Date.now() + 15 * 60 * 1000; f.n = 0; }
+        fails.set(failKey, f);
         return send(res, 401, { error: "Fel PIN" });
       }
-      fails.delete(ip);
+      fails.delete(failKey);
       await audit(a, R, "admin.pin.login", "pin", ep, null, { ok: true });
       return send(res, 200, { ...(await makePinToken(R)), defaultPin: !(await pinRec(R)) });
     }
@@ -377,7 +379,10 @@ const server = http.createServer(async (req, res) => {
       if (!(await needAdminPin(req, res))) return;
       const body = await parseJson(req);
       const np = String(body.newPin ?? "");
-      if (!/^\d{4,12}$/.test(np)) return send(res, 400, { error: "PIN ska vara 4-12 siffror" });
+      if (!/^\d{6,12}$/.test(np)) return send(res, 400, { error: "PIN ska vara 6-12 siffror" });
+      if (/^(\d)\1+$/.test(np) || np === "123456" || np === "654321") {
+        return send(res, 400, { error: "Välj en starkare PIN" });
+      }
       const prev = await pinRec(R);
       const salt = crypto.randomBytes(16).toString("hex");
       const next = { salt, hash: hashPin(np, salt) };
@@ -393,21 +398,25 @@ const server = http.createServer(async (req, res) => {
       const body = await parseJson(req);
       const slug = String(body.slug ?? "").trim().toLowerCase();
       const namn = String(body.namn ?? "").trim();
-      if (!/^[a-z0-9-]{2,40}$/.test(slug)) return send(res, 400, { error: "slug ska vara 2-40 tecken, a-z 0-9 -" });
+      // Tenant isolation: only rename the caller's current restaurant — never create/activate other slugs.
+      if (slug && slug !== R) return send(res, 403, { error: "Endast aktuell restaurang får ändras" });
       if (!namn) return send(res, 400, { error: "namn krävs" });
-      const prevRows = await sql("select slug, namn, active from restaurant where slug=$1", [slug]);
+      const prevRows = await sql("select slug, namn, active from restaurant where slug=$1", [R]);
       const prev = prevRows[0] || null;
-      await sql("insert into restaurant (slug, namn, active) values ($1,$2,true) on conflict (slug) do update set namn=excluded.namn, active=true", [slug, namn]);
-      await audit(a, R, "admin.restaurant.upsert", slug, ep, prev, { slug, namn, active: true });
-      return send(res, 200, { ok: true, restaurant: { slug, namn } });
+      if (!prev) return send(res, 404, { error: "Restaurangen finns inte" });
+      await sql("update restaurant set namn=$2, active=true where slug=$1", [R, namn]);
+      await audit(a, R, "admin.restaurant.update", R, ep, prev, { slug: R, namn, active: true });
+      return send(res, 200, { ok: true, restaurant: { slug: R, namn } });
     }
     if (url.pathname === "/api/admin/user-access" && req.method === "POST") {
       if (!(await needAdminPin(req, res))) return;
       const body = await parseJson(req);
       const role = String(body.role ?? "").trim();
-      const restaurant = String(body.restaurant ?? "").trim().toLowerCase();
+      const requested = String(body.restaurant ?? "").trim().toLowerCase();
+      // Tenant isolation: roles only for the caller's current restaurant (ignore/forbid other slugs).
+      if (requested && requested !== R) return send(res, 403, { error: "Endast aktuell restaurang får ändras" });
+      const restaurant = R;
       if (!["admin", "chef", "kock"].includes(role)) return send(res, 400, { error: "role=admin|chef|kock krävs" });
-      if (!/^[a-z0-9-]{2,40}$/.test(restaurant)) return send(res, 400, { error: "restaurant krävs" });
       const rr = await sql("select slug from restaurant where slug=$1 and active=true", [restaurant]);
       if (!rr.length) return send(res, 400, { error: "Restaurangen finns inte" });
       try {
