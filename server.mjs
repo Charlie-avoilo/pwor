@@ -111,12 +111,11 @@ async function sessionPolicy(slug) {
 // v1 tokens carry abs/idle expiry + session_ver and verify with HMAC(POWR_SECRET).
 const AUTH_TOK_V = "v1";
 const authHmacSecret = () => {
-  // Prefer dedicated signing secret; PIN is an acceptable stand-in when POWR_SECRET is unset locally.
-  // No hardcoded fallback — publish security review rejects demo secrets in shipped files.
-  return envOrNull("POWR_SECRET") || envOrNull("POWR_ADMIN_PIN");
+  // Dedicated signing secret only — never fall back to POWR_ADMIN_PIN (PIN knowledge must not forge sessions).
+  return envOrNull("POWR_SECRET");
 };
 const AUTH_SECRET_MISSING_SV =
-  "Auth-signering saknas. Sätt Cursor Secret POWR_SECRET (eller POWR_ADMIN_PIN) och starta om appen.";
+  "Auth-signering saknas. Sätt Cursor Secret POWR_SECRET och starta om appen.";
 const signAuth = (userId, absExp, idleExp, sessionVer, secret) =>
   crypto.createHmac("sha256", secret)
     .update(`${AUTH_TOK_V}|${userId}|${absExp}|${idleExp}|${sessionVer}`)
@@ -183,18 +182,28 @@ const tomorrowSE = () => addYmd(todaySE(), 1);
 
 let seeded = false;
 let seedPromise = null;
+const forceSeedPasswords = () => {
+  const v = String(process.env.FORCE_SEED_PASSWORDS || "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+};
 async function upsertUser(email, namn, pw, role, restaurantSlug = "quan") {
   const rows = await sql("select id from app_user where lower(email)=lower($1)", [email]);
   let id;
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = await passHash(pw, salt);
   if (!rows.length) {
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = await passHash(pw, salt);
     const ins = await sql("insert into app_user (email, namn, pw_salt, pw_hash, active) values ($1,$2,$3,$4,true) returning id", [email, namn, salt, hash]);
     id = ins[0].id;
   } else {
     id = rows[0].id;
-    // Re-apply env/Cursor secret passwords on every boot so updated secrets unlock login.
-    await sql("update app_user set namn=$2, pw_salt=$3, pw_hash=$4, active=true where id=$1", [id, namn, salt, hash]);
+    // Do not overwrite hashes on restart (preserves /api/auth/password changes). Opt-in via FORCE_SEED_PASSWORDS.
+    if (forceSeedPasswords()) {
+      const salt = crypto.randomBytes(16).toString("hex");
+      const hash = await passHash(pw, salt);
+      await sql("update app_user set namn=$2, pw_salt=$3, pw_hash=$4, active=true where id=$1", [id, namn, salt, hash]);
+    } else {
+      await sql("update app_user set namn=$2, active=true where id=$1", [id, namn]);
+    }
   }
   await sql(`insert into user_restaurant_role (user_id, restaurant_slug, role)
              values ($1,$2,$3)
