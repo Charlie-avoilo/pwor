@@ -408,6 +408,27 @@ const server = http.createServer(async (req, res) => {
       await audit(a, R, "admin.restaurant.update", R, ep, prev, { slug: R, namn, active: true });
       return send(res, 200, { ok: true, restaurant: { slug: R, namn } });
     }
+    if (url.pathname === "/api/admin/users" && req.method === "GET") {
+      if (!(await needAdminPin(req, res))) return;
+      const rows = await sql(
+        `select u.id, u.email, u.namn, u.active, ur.role, ur.created_at
+           from user_restaurant_role ur
+           join app_user u on u.id = ur.user_id
+          where ur.restaurant_slug = $1
+          order by case ur.role when 'admin' then 0 when 'chef' then 1 else 2 end, lower(u.namn), lower(u.email)`,
+        [R],
+      );
+      return send(res, 200, {
+        users: rows.map((r) => ({
+          id: r.id,
+          email: r.email,
+          namn: r.namn,
+          active: !!r.active,
+          role: r.role,
+          createdAt: r.created_at,
+        })),
+      });
+    }
     if (url.pathname === "/api/admin/user-access" && req.method === "POST") {
       if (!(await needAdminPin(req, res))) return;
       const body = await parseJson(req);
@@ -423,17 +444,58 @@ const server = http.createServer(async (req, res) => {
         const email = String(body.email || "").trim().toLowerCase();
         const u0 = await sql("select id, namn, active from app_user where lower(email)=lower($1)", [email]);
         const beforeRole = u0.length ? await sql("select role from user_restaurant_role where user_id=$1 and restaurant_slug=$2", [u0[0].id, restaurant]) : [];
-        const id = await upsertUserAccount(email, body.namn, body.password ? String(body.password) : "");
+        if (beforeRole[0]?.role === "admin" && role !== "admin") {
+          const admins = await sql(
+            `select count(*)::int as n from user_restaurant_role where restaurant_slug=$1 and role='admin'`,
+            [restaurant],
+          );
+          if ((admins[0]?.n || 0) <= 1) return send(res, 400, { error: "Det måste finnas minst en admin" });
+        }
+        const pw = body.password != null && String(body.password) !== "" ? String(body.password) : "";
+        if (!u0.length && !pw) return send(res, 400, { error: "Lösenord krävs för ny användare" });
+        if (pw && (pw.length < 8 || pw.length > 72)) return send(res, 400, { error: "Lösenord ska vara 8-72 tecken" });
+        const id = await upsertUserAccount(email, body.namn, pw);
         await sql(`insert into user_restaurant_role (user_id, restaurant_slug, role)
                    values ($1,$2,$3)
                    on conflict (user_id, restaurant_slug) do update set role=excluded.role`, [id, restaurant, role]);
+        if (body.active === false) {
+          await sql("update app_user set active=false where id=$1", [id]);
+        } else if (body.active === true) {
+          await sql("update app_user set active=true where id=$1", [id]);
+        }
         await audit(a, restaurant, "admin.user-access.upsert", `${email}@${restaurant}`, ep,
           { role: beforeRole[0]?.role || null, existed: !!u0.length },
-          { role, existed: true, passwordUpdated: !!body.password });
+          { role, existed: true, passwordUpdated: !!pw });
         return send(res, 200, { ok: true, email, restaurant, role });
       } catch (e) {
         return send(res, 400, { error: e.message || "Kunde inte spara användare" });
       }
+    }
+    if (url.pathname === "/api/admin/user-access" && req.method === "DELETE") {
+      if (!(await needAdminPin(req, res))) return;
+      const body = await parseJson(req).catch(() => ({}));
+      const email = String(body.email || url.searchParams.get("email") || "").trim().toLowerCase();
+      if (!email) return send(res, 400, { error: "email krävs" });
+      const u0 = await sql("select id, email from app_user where lower(email)=lower($1)", [email]);
+      if (!u0.length) return send(res, 404, { error: "Användaren finns inte" });
+      const roleRows = await sql(
+        "select role from user_restaurant_role where user_id=$1 and restaurant_slug=$2",
+        [u0[0].id, R],
+      );
+      if (!roleRows.length) return send(res, 404, { error: "Ingen behörighet på restaurangen" });
+      if (roleRows[0].role === "admin") {
+        const admins = await sql(
+          `select count(*)::int as n from user_restaurant_role where restaurant_slug=$1 and role='admin'`,
+          [R],
+        );
+        if ((admins[0]?.n || 0) <= 1) return send(res, 400, { error: "Det måste finnas minst en admin" });
+      }
+      if (a.user.id === u0[0].id && roleRows[0].role === "admin") {
+        return send(res, 400, { error: "Du kan inte ta bort din egen admin-behörighet" });
+      }
+      await sql("delete from user_restaurant_role where user_id=$1 and restaurant_slug=$2", [u0[0].id, R]);
+      await audit(a, R, "admin.user-access.delete", `${email}@${R}`, ep, { role: roleRows[0].role }, null);
+      return send(res, 200, { ok: true, email, restaurant: R });
     }
 
     if (url.pathname === "/api/audit" && req.method === "GET") {

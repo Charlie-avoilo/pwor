@@ -609,11 +609,11 @@ async function setDay(n){ if(SK.timer){ clearTimeout(SK.timer); await pushStock(
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); return; } }
-function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
+function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Powr skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon. Godkänn för att lägga in i prepdagen, eller avvisa.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Du ändrar inget i listan.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
-  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
+  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
 function render(){
   const ten=document.getElementById('tenant');
@@ -650,7 +650,7 @@ function render(){
   const gated=ADMINPAGE&&!admAuthed();
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
-    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['audit','Ändringslogg'],['pin','PIN']]:[]);
+    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>`<button class="${tab===k?'on':''}" onclick="setTab('${k}')">${l}</button>`).join('');
   document.getElementById('rolebar').innerHTML = onKonto ? '<b>Konto:</b> byt lösenord eller logga ut från alla enheter.' : (ROLE_TXT[role][gated?'gate':tab]||'');
   document.getElementById('roleChef').style.display=(AUTH.role==='kock'||onKonto)?'none':'';
@@ -1695,7 +1695,119 @@ function adminStd(){
   const skip=res.skipped.length?`<details class="card stdday"><summary>${res.skipped.length} ${res.skipped.length===1?'rad kan':'rader kan'} inte räknas om</summary><table><tr><th>Produkt</th><th>Leverantör</th><th>Varför</th></tr>${res.skipped.map(x=>`<tr><td>${esc(x.produkt)}</td><td>${esc(x.lev)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</table></details>`:'';
   return intro+win+sum+bar+none+groups+sameBox+skip+stdOverridesCard();
 }
-function adminView(){ return tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='audit'?auditView():tab==='pin'?adminPin():adminRows(); }
+function adminView(){ return tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='pin'?adminPin():adminRows(); }
+
+const ROLE_LABEL={admin:'Admin',chef:'Kökschef',kock:'Kock'};
+const ROLE_HELP={
+  chef:'Fyller preplista, beställningsunderlag, faktiskt beställt och godkänner kockens förslag.',
+  kock:'Bockar av dagens prep och skickar förslag för imorgon.',
+  admin:'Allt som kökschef plus PIN-skyddade admininställningar (rader, leverantörer, konton).'
+};
+const USERS={rows:[], loading:false, err:'', msg:'', edit:null};
+async function loadUsers(){
+  USERS.loading=true; USERS.err=''; USERS.msg=''; render();
+  try{
+    const r=await afetch('api/admin/users',{cache:'no-store',headers:admHdr()});
+    if(r.status===401){ admExpired(); return; }
+    if(!r.ok) throw 0;
+    const j=await r.json();
+    USERS.rows=j.users||[];
+  }catch(e){ USERS.err='Kunde inte hämta konton.'; USERS.rows=[]; }
+  USERS.loading=false; render();
+}
+function admUserPick(i){
+  const u=USERS.rows[i]; if(!u) return;
+  USERS.edit={email:u.email, namn:u.namn, role:u.role, password:'', isNew:false};
+  USERS.msg=''; USERS.err=''; render();
+  const el=document.getElementById('usrEmail'); if(el) el.focus();
+}
+function admUserNew(){
+  USERS.edit={email:'', namn:'', role:'chef', password:'', isNew:true};
+  USERS.msg=''; USERS.err=''; render();
+  const el=document.getElementById('usrEmail'); if(el) el.focus();
+}
+function admUserCancel(){ USERS.edit=null; USERS.msg=''; USERS.err=''; render(); }
+async function admUserSave(){
+  const ed=USERS.edit; if(!ed) return;
+  const email=(document.getElementById('usrEmail')||{}).value||'';
+  const namn=(document.getElementById('usrNamn')||{}).value||'';
+  const role=(document.getElementById('usrRole')||{}).value||'chef';
+  const password=(document.getElementById('usrPass')||{}).value||'';
+  const m=document.getElementById('usrmsg');
+  if(!email.trim()){ if(m) m.textContent='E-post krävs.'; return; }
+  if(ed.isNew && password.length<8){ if(m) m.textContent='Lösenord ska vara minst 8 tecken.'; return; }
+  if(!ed.isNew && password && password.length<8){ if(m) m.textContent='Nytt lösenord ska vara minst 8 tecken.'; return; }
+  try{
+    const body={email:email.trim(), namn:namn.trim(), role, restaurant:AUTH.restaurant};
+    if(password) body.password=password;
+    const r=await afetch('api/admin/user-access',{method:'POST',headers:admHdr({'content-type':'application/json'}),body:JSON.stringify(body)});
+    if(r.status===401){ admExpired(); return; }
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){ if(m) m.textContent=j.error||'Kunde inte spara.'; return; }
+    USERS.edit=null; USERS.msg=ed.isNew?'Kontot skapat.':'Kontot uppdaterat.';
+    await loadUsers();
+  }catch(e){ if(m) m.textContent='Kunde inte spara just nu.'; }
+}
+async function admUserRemove(i){
+  const u=USERS.rows[i]; if(!u) return;
+  if(!confirm('Ta bort behörighet för '+u.email+' på den här restaurangen?')) return;
+  try{
+    const r=await afetch('api/admin/user-access',{method:'DELETE',headers:admHdr({'content-type':'application/json'}),body:JSON.stringify({email:u.email})});
+    if(r.status===401){ admExpired(); return; }
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){ USERS.err=j.error||'Kunde inte ta bort.'; render(); return; }
+    if(USERS.edit&&USERS.edit.email===u.email) USERS.edit=null;
+    USERS.msg='Behörigheten borttagen.';
+    await loadUsers();
+  }catch(e){ USERS.err='Kunde inte ta bort just nu.'; render(); }
+}
+function adminUsers(){
+  const ed=USERS.edit;
+  const rows=USERS.rows.map((u,i)=>{
+    const rl=ROLE_LABEL[u.role]||u.role;
+    return `<tr>
+      <td>${esc(u.namn||'')}</td>
+      <td>${esc(u.email||'')}</td>
+      <td>${esc(rl)}</td>
+      <td class="noprint" style="white-space:nowrap">
+        <button type="button" class="btn sec sm" onclick="admUserPick(${i})">Ändra</button>
+        <button type="button" class="btn sec sm" onclick="admUserRemove(${i})">Ta bort</button>
+      </td></tr>`;
+  }).join('');
+  const form=ed?`<div class="card" style="max-width:560px">
+    <h3 style="margin:0 0 6px">${ed.isNew?'Nytt konto':'Ändra konto'}</h3>
+    <div class="hint">Välj roll för att styra vad personen får göra i appen.</div>
+    <label class="admf">Namn <input id="usrNamn" value="${esc(ed.namn||'')}" autocomplete="name" aria-label="Namn"></label>
+    <label class="admf">E-post <input id="usrEmail" type="email" value="${esc(ed.email||'')}" ${ed.isNew?'':'readonly'} autocomplete="username" aria-label="E-post"></label>
+    <label class="admf">Roll
+      <select id="usrRole" aria-label="Roll" onchange="document.getElementById('usrRoleHelp').textContent=ROLE_HELP[this.value]||''">
+        <option value="chef" ${ed.role==='chef'?'selected':''}>Kökschef</option>
+        <option value="kock" ${ed.role==='kock'?'selected':''}>Kock</option>
+        <option value="admin" ${ed.role==='admin'?'selected':''}>Admin</option>
+      </select>
+    </label>
+    <div class="hint" id="usrRoleHelp">${esc(ROLE_HELP[ed.role]||'')}</div>
+    <label class="admf">${ed.isNew?'Lösenord':'Nytt lösenord (valfritt)'} <input id="usrPass" type="password" autocomplete="new-password" aria-label="Lösenord"></label>
+    <div id="usrmsg" class="hint" role="status" style="min-height:20px"></div>
+    <div class="actions" style="margin-top:8px">
+      <button type="button" class="btn" onclick="admUserSave()">Spara</button>
+      <button type="button" class="btn sec" onclick="admUserCancel()">Avbryt</button>
+    </div>
+  </div>`:'';
+  return `<div class="admintro card"><b>Konton.</b> Skapa inloggning för kökschef och kock. Rollen styr vad de får göra.</div>
+    <div class="actions noprint" style="margin-bottom:10px">
+      <button type="button" class="btn" onclick="admUserNew()">Nytt konto</button>
+      <button type="button" class="btn sec" onclick="loadUsers()">Uppdatera lista</button>
+    </div>
+    ${USERS.msg?`<div class="stl ok" style="margin-bottom:8px">${esc(USERS.msg)}</div>`:''}
+    ${USERS.err?`<div class="stl todo" style="margin-bottom:8px">${esc(USERS.err)}</div>`:''}
+    ${form}
+    <div class="card" style="overflow:auto">
+      ${USERS.loading?'<div class="hint">Hämtar konton…</div>':
+        (USERS.rows.length?`<table class="audt"><thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th class="noprint"></th></tr></thead><tbody>${rows}</tbody></table>`
+        :'<div class="hint">Inga konton ännu. Skapa ett för kökschef eller kock.</div>')}
+    </div>`;
+}
 
 let OL={}, olDraft={lev:'',name:'',antal:''};
 const OLK={timer:null,pend:{}};
