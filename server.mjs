@@ -55,11 +55,27 @@ const send = (res, code, body, type = "application/json; charset=utf-8") => {
   } else {
     headers["content-security-policy"] = "default-src 'none'; frame-ancestors 'none'";
   }
+  // Sliding idle: client must store this as the new x-auth-token when present.
+  if (res.authRefreshToken) {
+    headers["x-auth-token-refresh"] = res.authRefreshToken;
+    headers["access-control-expose-headers"] = "x-auth-token-refresh";
+  }
   res.writeHead(code, headers);
   res.end(typeof body === "string" ? body : JSON.stringify(body));
 };
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
-const same = (a, b) => crypto.timingSafeEqual(Buffer.from(sha(a)), Buffer.from(sha(b)));
+const same = (a, b) => {
+  const x = Buffer.from(sha(String(a ?? "")));
+  const y = Buffer.from(sha(String(b ?? "")));
+  if (x.length !== y.length) return false;
+  return crypto.timingSafeEqual(x, y);
+};
+/** Parse DB timestamptz / Date; reject null, Invalid Date, and epoch-zero (false idle expiry). */
+const tsMs = (v) => {
+  if (v == null || v === "") return NaN;
+  const t = v instanceof Date ? v.getTime() : new Date(v).getTime();
+  return Number.isFinite(t) && t > 1e12 ? t : NaN;
+};
 const readBody = (req) => new Promise((resolve, reject) => {
   let s = "";
   req.on("data", (c) => { s += c; if (s.length > 2_000_000) reject(new Error("too large")); });
@@ -86,6 +102,72 @@ async function sessionPolicy(slug) {
     return { absoluteHours, idleMinutes };
   } catch (e) {
     return { absoluteHours: AUTH_DEFAULT_ABS_H, idleMinutes: AUTH_DEFAULT_IDLE_M };
+  }
+}
+
+// --- Signed auth tokens (stateless) ---
+// DB auth_session rows alone fail when hosting falls back to ephemeral PGlite (new process =
+// empty sessions → "Sessionen har gått ut" right after login, e.g. on Admin PIN).
+// v1 tokens carry abs/idle expiry + session_ver and verify with HMAC(POWR_SECRET).
+const AUTH_TOK_V = "v1";
+const authHmacSecret = () => {
+  // Prefer dedicated signing secret; PIN is an acceptable stand-in when POWR_SECRET is unset locally.
+  // No hardcoded fallback — publish security review rejects demo secrets in shipped files.
+  return envOrNull("POWR_SECRET") || envOrNull("POWR_ADMIN_PIN");
+};
+const AUTH_SECRET_MISSING_SV =
+  "Auth-signering saknas. Sätt Cursor Secret POWR_SECRET (eller POWR_ADMIN_PIN) och starta om appen.";
+const signAuth = (userId, absExp, idleExp, sessionVer, secret) =>
+  crypto.createHmac("sha256", secret)
+    .update(`${AUTH_TOK_V}|${userId}|${absExp}|${idleExp}|${sessionVer}`)
+    .digest("hex");
+const issueAuthToken = (userId, pol, sessionVer, absExpExisting = null) => {
+  const secret = authHmacSecret();
+  if (!secret) return { error: AUTH_SECRET_MISSING_SV };
+  const now = Date.now();
+  const absCap = now + pol.absoluteHours * 3600 * 1000;
+  // Absolute window never slides; idle window slides on each authenticated request.
+  const absExp = absExpExisting != null && Number.isFinite(absExpExisting)
+    ? Math.min(Number(absExpExisting), absCap)
+    : absCap;
+  const idleExp = now + pol.idleMinutes * 60 * 1000;
+  const ver = String(sessionVer ?? "0");
+  const sig = signAuth(userId, absExp, idleExp, ver, secret);
+  return {
+    token: `${AUTH_TOK_V}.${userId}.${absExp}.${idleExp}.${ver}.${sig}`,
+    expires: absExp,
+    idleExpires: idleExp,
+  };
+};
+const parseSignedAuth = (raw) => {
+  const secret = authHmacSecret();
+  if (!secret) return null;
+  const p = String(raw || "").split(".");
+  if (p.length !== 6 || p[0] !== AUTH_TOK_V) return null;
+  const userId = Number(p[1]);
+  const absExp = Number(p[2]);
+  const idleExp = Number(p[3]);
+  const sessionVer = p[4];
+  const sig = p[5];
+  if (!Number.isFinite(userId) || !Number.isFinite(absExp) || !Number.isFinite(idleExp)) return null;
+  if (!same(sig, signAuth(userId, absExp, idleExp, sessionVer, secret))) return null;
+  return { userId, absExp, idleExp, sessionVer };
+};
+const newSessionVer = () => crypto.randomBytes(8).toString("hex");
+async function recordAuthSession(userId, token, absExp) {
+  // Best-effort audit row; signed tokens do not require this row to exist.
+  try {
+    const th = sha(token);
+    const expiresIso = new Date(absExp).toISOString();
+    await sql("delete from auth_session where expires_at <= now()");
+    await sql(
+      `insert into auth_session (token_hash, user_id, expires_at, last_used_at)
+       values ($1,$2,$3::timestamptz,now())
+       on conflict (token_hash) do update set last_used_at=now(), expires_at=excluded.expires_at`,
+      [th, userId, expiresIso]
+    );
+  } catch (e) {
+    console.error("auth_session record failed:", e?.message || e);
   }
 }
 
@@ -291,6 +373,30 @@ async function pruneAuditEvents() {
   return deleted;
 }
 
+async function userRestaurants(userId) {
+  const m = await sql(
+    `select ur.restaurant_slug, ur.role, r.namn, r.active
+     from user_restaurant_role ur join restaurant r on r.slug=ur.restaurant_slug
+     where ur.user_id=$1`,
+    [userId]
+  );
+  return m.filter((x) => x.active);
+}
+
+function authPayload(user, current, active, pol, absExp, token, refreshToken = null) {
+  const out = {
+    token,
+    user: { id: user.id, email: user.email, namn: user.namn },
+    current: { slug: current.restaurant_slug, namn: current.namn, role: current.role },
+    restaurants: active
+      .map((x) => ({ slug: x.restaurant_slug, namn: x.namn, role: x.role }))
+      .sort((a, b) => a.namn.localeCompare(b.namn, "sv")),
+    session: { absoluteHours: pol.absoluteHours, idleMinutes: pol.idleMinutes, expiresAt: absExp },
+  };
+  if (refreshToken) out.refreshToken = refreshToken;
+  return out;
+}
+
 async function authFromReq(req, { required = true } = {}) {
   await ensureSeeded();
   const raw = String(req.headers["x-auth-token"] ?? "").trim();
@@ -298,47 +404,96 @@ async function authFromReq(req, { required = true } = {}) {
     if (!required) return null;
     return { err: [401, { error: "Logga in först" }] };
   }
+  const asked = String(req.headers["x-restaurant"] ?? "").trim().toLowerCase();
+  const now = Date.now();
+
+  // Preferred: HMAC-signed token — survives ephemeral PGlite / missing auth_session rows.
+  const signed = parseSignedAuth(raw);
+  if (signed) {
+    if (!(signed.absExp > now)) {
+      if (!required) return null;
+      return { err: [401, { error: "Sessionen har gått ut (max tid). Logga in igen." }] };
+    }
+    if (!(signed.idleExp > now)) {
+      if (!required) return null;
+      return { err: [401, { error: "Sessionen har gått ut (inaktivitet). Logga in igen." }] };
+    }
+    const rows = await sql(
+      `select id, email, namn, active, coalesce(session_ver,'0') as session_ver
+       from app_user where id=$1`,
+      [signed.userId]
+    );
+    const u = rows[0];
+    if (!u || !u.active || String(u.session_ver) !== String(signed.sessionVer)) {
+      if (!required) return null;
+      return { err: [401, { error: "Sessionen har gått ut. Logga in igen." }] };
+    }
+    const active = await userRestaurants(u.id);
+    if (!active.length) return { err: [403, { error: "Ingen aktiv restaurang kopplad" }] };
+    const current = asked ? active.find((x) => x.restaurant_slug === asked) : active[0];
+    if (asked && !current) return { err: [403, { error: "Ingen behörighet till restaurangen" }] };
+    const pol = await sessionPolicy(current.restaurant_slug);
+    const issued = issueAuthToken(u.id, pol, u.session_ver, signed.absExp);
+    if (issued.error || !issued.token) {
+      return { err: [503, { error: issued.error || AUTH_SECRET_MISSING_SV }] };
+    }
+    await recordAuthSession(u.id, issued.token, issued.expires);
+    return authPayload(u, current, active, pol, issued.expires, issued.token, issued.token);
+  }
+
+  // Legacy opaque tokens (pre-v1): require auth_session while upgrading to signed.
   const th = sha(raw);
-  const ses = await sql(`select s.user_id, s.expires_at, s.last_used_at, u.email, u.namn, u.active
-                         from auth_session s join app_user u on u.id=s.user_id
-                         where s.token_hash=$1`, [th]);
+  const ses = await sql(
+    `select s.user_id, s.expires_at, s.last_used_at, u.id, u.email, u.namn, u.active,
+            coalesce(u.session_ver,'0') as session_ver
+     from auth_session s join app_user u on u.id=s.user_id
+     where s.token_hash=$1`,
+    [th]
+  );
   if (!ses.length || !ses[0].active) {
-    await sql("delete from auth_session where token_hash = $1", [th]);
+    await sql("delete from auth_session where token_hash = $1", [th]).catch(() => {});
     if (!required) return null;
     return { err: [401, { error: "Sessionen har gått ut. Logga in igen." }] };
   }
-  const userId = ses[0].user_id;
-  const m = await sql(`select ur.restaurant_slug, ur.role, r.namn, r.active
-                       from user_restaurant_role ur join restaurant r on r.slug=ur.restaurant_slug
-                       where ur.user_id=$1`, [userId]);
-  const active = m.filter((x) => x.active);
+  const u = ses[0];
+  const active = await userRestaurants(u.user_id);
   if (!active.length) return { err: [403, { error: "Ingen aktiv restaurang kopplad" }] };
-  const asked = String(req.headers["x-restaurant"] ?? "").trim().toLowerCase();
   const current = asked ? active.find((x) => x.restaurant_slug === asked) : active[0];
   if (asked && !current) return { err: [403, { error: "Ingen behörighet till restaurangen" }] };
   const pol = await sessionPolicy(current.restaurant_slug);
-  const now = Date.now();
-  const absExp = new Date(ses[0].expires_at).getTime();
-  const lastUsedMs = new Date(ses[0].last_used_at).getTime();
-  const idleExp = (Number.isFinite(lastUsedMs) ? lastUsedMs : now) + pol.idleMinutes * 60 * 1000;
-  if (!(absExp > now) || !(idleExp > now)) {
-    await sql("delete from auth_session where token_hash = $1", [th]);
+  const absExp = tsMs(u.expires_at);
+  const lastUsedMs = tsMs(u.last_used_at);
+  if (!(absExp > now)) {
+    await sql("delete from auth_session where token_hash = $1", [th]).catch(() => {});
     if (!required) return null;
-    return { err: [401, { error: absExp <= now ? "Sessionen har gått ut (max tid). Logga in igen." : "Sessionen har gått ut (inaktivitet). Logga in igen." }] };
+    return { err: [401, { error: "Sessionen har gått ut (max tid). Logga in igen." }] };
   }
-  await sql("update auth_session set last_used_at=now() where token_hash=$1", [th]);
-  return {
-    token: raw,
-    user: { id: userId, email: ses[0].email, namn: ses[0].namn },
-    current: { slug: current.restaurant_slug, namn: current.namn, role: current.role },
-    restaurants: active.map((x) => ({ slug: x.restaurant_slug, namn: x.namn, role: x.role }))
-      .sort((a, b) => a.namn.localeCompare(b.namn, "sv")),
-    session: { absoluteHours: pol.absoluteHours, idleMinutes: pol.idleMinutes, expiresAt: absExp }
-  };
+  // Unreadable last_used_at → do not idle-expire (avoids false "Sessionen har gått ut").
+  if (Number.isFinite(lastUsedMs) && !(lastUsedMs + pol.idleMinutes * 60 * 1000 > now)) {
+    await sql("delete from auth_session where token_hash = $1", [th]).catch(() => {});
+    if (!required) return null;
+    return { err: [401, { error: "Sessionen har gått ut (inaktivitet). Logga in igen." }] };
+  }
+  const issued = issueAuthToken(u.user_id, pol, u.session_ver, absExp);
+  if (issued.error || !issued.token) {
+    return { err: [503, { error: issued.error || AUTH_SECRET_MISSING_SV }] };
+  }
+  await recordAuthSession(u.user_id, issued.token, issued.expires);
+  await sql("delete from auth_session where token_hash = $1", [th]).catch(() => {});
+  return authPayload(
+    { id: u.user_id, email: u.email, namn: u.namn },
+    current,
+    active,
+    pol,
+    issued.expires,
+    issued.token,
+    issued.token
+  );
 }
 async function needAuth(req, res) {
   const a = await authFromReq(req, { required: true });
   if (a?.err) { send(res, a.err[0], a.err[1]); return null; }
+  if (a.refreshToken) res.authRefreshToken = a.refreshToken;
   req.auth = a;
   return a;
 }
@@ -441,13 +596,14 @@ const server = http.createServer(async (req, res) => {
       const current = (asked ? active.find((x) => x.restaurant_slug === asked) : null) || active[0];
       if (asked && !current) return send(res, 403, { error: "Ingen behörighet till restaurangen" });
       const pol = await sessionPolicy(current.restaurant_slug);
-      const raw = tokenRaw(), th = sha(raw);
-      const expires = Date.now() + pol.absoluteHours * 3600 * 1000;
-      await sql("delete from auth_session where expires_at <= now()");
-      await sql("insert into auth_session (token_hash, user_id, expires_at, last_used_at) values ($1,$2,to_timestamp($3/1000.0),now())", [th, u[0].id, expires]);
+      const verRows = await sql(`select coalesce(session_ver,'0') as session_ver from app_user where id=$1`, [u[0].id]);
+      const sessionVer = verRows[0]?.session_ver || "0";
+      const issued = issueAuthToken(u[0].id, pol, sessionVer);
+      if (issued.error || !issued.token) return send(res, 503, { error: issued.error || AUTH_SECRET_MISSING_SV });
+      await recordAuthSession(u[0].id, issued.token, issued.expires);
       return send(res, 200, {
-        token: raw,
-        expires,
+        token: issued.token,
+        expires: issued.expires,
         session: pol,
         user: { email: u[0].email, namn: u[0].namn },
         currentRestaurant: { slug: current.restaurant_slug, namn: current.namn, role: current.role },
@@ -457,6 +613,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/auth/me" && req.method === "GET") {
       const a = await authFromReq(req, { required: false });
       if (!a || a.err) return send(res, 401, { error: "Ingen aktiv session" });
+      if (a.refreshToken) res.authRefreshToken = a.refreshToken;
       return send(res, 200, {
         ok: true,
         user: { email: a.user.email, namn: a.user.namn },
@@ -467,8 +624,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === "/api/auth/logout" && req.method === "POST") {
       const a = await needAuth(req, res); if (!a) return;
+      // Best-effort: clear audit row. Signed token remains until idle/abs; client drops it.
       const raw = String(req.headers["x-auth-token"] ?? "").trim();
-      if (raw) await sql("delete from auth_session where token_hash=$1", [sha(raw)]);
+      if (raw) await sql("delete from auth_session where token_hash=$1", [sha(raw)]).catch(() => {});
+      if (a.token) await sql("delete from auth_session where token_hash=$1", [sha(a.token)]).catch(() => {});
+      // Clear refresh so logout response does not hand back a new token.
+      res.authRefreshToken = undefined;
       await audit(a, a.current.slug, "auth.logout", a.user.email, req.method + " " + url.pathname, null, { ok: true });
       return send(res, 200, { ok: true });
     }
@@ -476,6 +637,9 @@ const server = http.createServer(async (req, res) => {
       const a = await needAuth(req, res); if (!a) return;
       const n = await sql("select count(*)::int as n from auth_session where user_id=$1", [a.user.id]);
       await sql("delete from auth_session where user_id=$1", [a.user.id]);
+      // Invalidate all signed tokens for this user (including this device after client clears).
+      await sql("update app_user set session_ver=$2 where id=$1", [a.user.id, newSessionVer()]);
+      res.authRefreshToken = undefined;
       await audit(a, a.current.slug, "auth.logout-all", a.user.email, req.method + " " + url.pathname, { sessions: n[0]?.n || 0 }, { sessions: 0 });
       return send(res, 200, { ok: true });
     }
@@ -490,11 +654,17 @@ const server = http.createServer(async (req, res) => {
       if (!u.length || !same(await passHash(currentPassword, u[0].pw_salt), u[0].pw_hash)) return send(res, 401, { error: "Fel nuvarande lösenord" });
       const salt = crypto.randomBytes(16).toString("hex");
       const hash = await passHash(newPassword, salt);
-      await sql("update app_user set pw_salt=$2, pw_hash=$3 where id=$1", [a.user.id, salt, hash]);
-      const raw = String(req.headers["x-auth-token"] ?? "").trim();
-      await sql("delete from auth_session where user_id=$1 and token_hash<>$2", [a.user.id, sha(raw)]);
+      const ver = newSessionVer();
+      await sql("update app_user set pw_salt=$2, pw_hash=$3, session_ver=$4 where id=$1", [a.user.id, salt, hash, ver]);
+      await sql("delete from auth_session where user_id=$1", [a.user.id]);
+      // Keep this device signed in with a fresh signed token under the new session_ver.
+      const pol = await sessionPolicy(a.current.slug);
+      const issued = issueAuthToken(a.user.id, pol, ver);
+      if (issued.error || !issued.token) return send(res, 503, { error: issued.error || AUTH_SECRET_MISSING_SV });
+      await recordAuthSession(a.user.id, issued.token, issued.expires);
+      res.authRefreshToken = issued.token;
       await audit(a, a.current.slug, "auth.password.change", a.user.email, req.method + " " + url.pathname, null, { ok: true, otherSessionsRevoked: true });
-      return send(res, 200, { ok: true });
+      return send(res, 200, { ok: true, token: issued.token, expires: issued.expires });
     }
 
     if ((req.method === "GET" || req.method === "HEAD") && (url.pathname === "/" || url.pathname === "/index.html")) {

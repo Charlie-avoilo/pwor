@@ -330,13 +330,30 @@ const AUTH={token:'',exp:0,user:null,restaurants:[],restaurant:'quan',role:'chef
 try{ const a=JSON.parse(localStorage.getItem('powr_auth')||'null'); if(a&&a.token){ AUTH.token=a.token; AUTH.exp=Number(a.exp)||0; AUTH.restaurant=a.restaurant||'quan'; } }catch(e){}
 function authStore(){ try{ if(AUTH.ok&&AUTH.token) localStorage.setItem('powr_auth',JSON.stringify({token:AUTH.token,exp:AUTH.exp,restaurant:AUTH.restaurant})); else localStorage.removeItem('powr_auth'); }catch(e){} }
 function authHdr(h){ const o={...(h||{})}; if(AUTH.token) o['x-auth-token']=AUTH.token; if(AUTH.restaurant) o['x-restaurant']=AUTH.restaurant; return o; }
-async function afetch(url,opt){ const o={...(opt||{})}; o.headers=authHdr(o.headers||{}); return rawFetch(url,o); }
+function authApplyRefresh(r){
+  try{
+    const next=r&&r.headers&&r.headers.get&&r.headers.get('x-auth-token-refresh');
+    if(next&&AUTH.token&&next!==AUTH.token){ AUTH.token=next; authStore(); }
+  }catch(e){}
+}
+function authClearExpired(msg){
+  AUTH.ok=false; AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null;
+  AUTH.msg=msg||'Sessionen har gått ut. Logga in igen.';
+  ADM.token=null; ADM.exp=0; ADM.msg='';
+  authStore(); admStore();
+}
+async function afetch(url,opt){
+  const o={...(opt||{})}; o.headers=authHdr(o.headers||{});
+  const r=await rawFetch(url,o);
+  authApplyRefresh(r);
+  return r;
+}
 async function authLoad(){
   if(!AUTH.token){ AUTH.ready=true; AUTH.ok=false; render(); return; }
   try{ const r=await afetch('api/auth/me',{cache:'no-store'}); if(!r.ok) throw 0; const j=await r.json();
     AUTH.ok=true; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=(j.currentRestaurant&&j.currentRestaurant.slug)||AUTH.restaurant||'quan';
     AUTH.role=(j.currentRestaurant&&j.currentRestaurant.role)||((AUTH.restaurants[0]&&AUTH.restaurants[0].role)||'chef'); if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.msg='';
-  }catch(e){ AUTH.ok=false; AUTH.token=''; AUTH.user=null; AUTH.restaurants=[]; AUTH.msg='Sessionen har gått ut. Logga in igen.'; }
+  }catch(e){ authClearExpired('Sessionen har gått ut. Logga in igen.'); }
   AUTH.ready=true; authStore(); render(); if(AUTH.ok){ await loadDay(); await pollPendingSuggestions(true); }
 }
 function authView(){
@@ -2267,7 +2284,13 @@ async function admLogin(){
   try{
     const r=await afetch('api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin})});
     if(r.ok){ const j=await r.json(); ADM.token=j.token; ADM.exp=j.expires; ADM.def=!!j.fromEnv; ADM.msg=''; admStore(); render(); return; }
-    const j=await r.json().catch(()=>({})); if(err) err.textContent=j.error||'Fel PIN';
+    const j=await r.json().catch(()=>({}));
+    // Auth session gone (not PIN wrong): return to login — Admin PIN cannot unlock without Powr login.
+    if(r.status===401 && /sessionen har gått ut|logga in först/i.test(String(j.error||''))){
+      authClearExpired(j.error||'Sessionen har gått ut. Logga in igen.');
+      ADMINPAGE=true; render(); return;
+    }
+    if(err) err.textContent=j.error||'Fel PIN';
   }catch(e){ if(err) err.textContent='Kunde inte kontrollera PIN just nu.'; }
   const el=document.getElementById('pinin'); if(el){ el.value=''; el.focus(); }
 }
@@ -2297,6 +2320,7 @@ async function authChangePassword(){
   if(b!==c){ if(m) m.textContent='De nya lösenorden är inte lika.'; return; }
   try{ const r=await afetch('api/auth/password',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({currentPassword:a,newPassword:b})});
     const j=await r.json().catch(()=>({})); if(!r.ok){ if(m) m.textContent=j.error||'Kunde inte byta lösenord.'; return; }
+    if(j.token){ AUTH.token=j.token; AUTH.exp=j.expires||AUTH.exp; authStore(); }
     if(m) m.textContent='Lösenordet är bytt. Andra enheter är utloggade.';
     ['pwCur','pwNew','pwNew2'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   }catch(e){ if(m) m.textContent='Kunde inte byta lösenord just nu.'; }
