@@ -1259,6 +1259,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === "/api/orderlog") {
+      // Faktiskt beställt is kökschef/admin only — kock must not read or write orderlog.
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
       if (req.method === "GET" && url.searchParams.get("days")) {
         const rows = await sql("select day::text as day, count(*)::int as n from order_log where restaurant_slug=$1 group by day order by day desc limit 60", [R]);
         return send(res, 200, { days: rows.map((r) => r.day) });
@@ -1269,7 +1271,6 @@ const server = http.createServer(async (req, res) => {
         const rows = await sql("select lev, produkt, antal::float8 as antal from order_log where restaurant_slug=$1 and day = $2 order by lev, produkt", [R, day]);
         return send(res, 200, { day, lines: rows });
       }
-      if (!(await needRole(req, res, ["admin", "chef"]))) return;
       if (req.method === "PUT") {
         const body = await parseJson(req);
         const entries = (Array.isArray(body.lines) ? body.lines : []).slice(0, 500);
