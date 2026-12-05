@@ -419,7 +419,7 @@ async function authLoad(){
     AUTH.ok=true; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=(j.currentRestaurant&&j.currentRestaurant.slug)||AUTH.restaurant||'quan';
     AUTH.role=(j.currentRestaurant&&j.currentRestaurant.role)||((AUTH.restaurants[0]&&AUTH.restaurants[0].role)||'chef'); if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.msg='';
   }catch(e){ authClearExpired('Sessionen har gått ut. Logga in igen.'); }
-  AUTH.ready=true; authStore(); render(); if(AUTH.ok){ await loadDay(); await pollPendingSuggestions(true); }
+  AUTH.ready=true; authStore(); render(); if(AUTH.ok){ await loadDay(); await pollPendingSuggestions(true); await loadMyPoints(true); }
 }
 function authView(){
   const ropts=AUTH.restaurants.map(r=>`<option value="${esc(r.slug)}">${esc(r.namn)} (${r.role==='admin'?'admin':r.role==='kock'?'kock':'kökschef'})</option>`).join('');
@@ -439,12 +439,12 @@ async function authLogin(){
   try{ const r=await rawFetch('api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password,restaurant})});
     const j=await r.json().catch(()=>({})); if(!r.ok){ if(err) err.textContent=j.error||'Kunde inte logga in.'; return; }
     AUTH.token=j.token; AUTH.exp=j.expires||0; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=j.currentRestaurant.slug; AUTH.role=j.currentRestaurant.role; if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.ok=true; AUTH.msg='';
-    authStore(); syncAdminRoute(); render(); await loadDay(); await pollPendingSuggestions(true);
+    authStore(); syncAdminRoute(); render(); await loadDay(); await pollPendingSuggestions(true); await loadMyPoints(true);
   }catch(e){ if(err) err.textContent='Kunde inte logga in just nu.'; }
 }
 async function authLogout(){
   try{ if(AUTH.token) await afetch('api/auth/logout',{method:'POST'}); }catch(e){}
-  AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null; AUTH.ok=false; AUTH.msg=''; ADM.token=null; ADM.exp=0; ADM.msg=''; SUG.pendingCount=0; SUG.rows=[]; authStore(); admStore();
+  AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null; AUTH.ok=false; AUTH.msg=''; ADM.token=null; ADM.exp=0; ADM.msg=''; SUG.pendingCount=0; SUG.rows=[]; MY_PTS.enabled=false; MY_PTS.points=0; MY_PTS.rules=[]; MY_PTS.probed=false; MY_PTS.err=''; authStore(); admStore();
   window.location.hash=''; ADMINPAGE=false; role='chef'; tab='lista'; render();
 }
 function switchRestaurant(v){
@@ -453,7 +453,8 @@ function switchRestaurant(v){
   if(AUTH.role!=='admin'&&ADMINPAGE){ history.replaceState(null,'',location.pathname+location.search); ADMINPAGE=false; role='chef'; tab='lista'; }
   ADM.token=null; ADM.exp=0; ADM.msg=''; admStore();
   COOKS.list=[]; COOKS.loaded=false; cookFilter='alla';
-  prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; SUG.pendingCount=0; render(); loadDay();
+  MY_PTS.enabled=false; MY_PTS.points=0; MY_PTS.rules=[]; MY_PTS.probed=false; MY_PTS.err='';
+  prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; SUG.pendingCount=0; render(); loadDay().then(()=>loadMyPoints(true));
 }
 let tab = role==='chef' ? 'lista' : role==='kock' ? 'prep' : 'rader';
 let DEF = {};
@@ -491,9 +492,10 @@ function pointsToggleCard(){
   const on=pointsEnabled();
   return `<section class="card admsup"><h3>Poängsystem</h3>
     <label class="admf" style="display:flex;align-items:center;gap:10px;margin:8px 0"><input type="checkbox" ${on?'checked':''} onchange="admSetPointsEnabled(this.checked)" aria-label="Aktivera poängsystem"> Aktivera poängsystem (experimentellt)</label>
-    <p class="hint">Av som standard. När det är av får ingen poäng och kock/kökschef ser ingen poäng-vy. Stub: 1 poäng per typ och dag (prep avbockad / förslag godkänt). Quan ska lämnas av tills ni vill testa.</p></section>`;
+    <p class="hint">Av som standard. När det är av delas inga poäng ut och poäng-fliken döljs. Stub: 1 poäng per typ och dag (prep avbockad / förslag godkänt). Quan ska lämnas av tills ni vill testa.</p></section>`;
 }
 const PTS={rows:[],rules:[],loading:false,err:'',enabled:false};
+const MY_PTS={enabled:false,points:0,rules:[],loading:false,err:'',probed:false};
 async function loadPoints(){
   if(!pointsEnabled()){ PTS.rows=[]; PTS.rules=[]; PTS.enabled=false; PTS.err=''; PTS.loading=false; if(role==='admin'&&tab==='poang') render(); return; }
   PTS.loading=true; PTS.err=''; if(role==='admin'&&tab==='poang') render();
@@ -506,13 +508,40 @@ async function loadPoints(){
   }catch(e){ PTS.err='Kunde inte hämta poäng.'; PTS.rows=[]; }
   PTS.loading=false; if(role==='admin'&&tab==='poang') render();
 }
+async function loadMyPoints(force){
+  if(!AUTH.ok || AUTH.role!=='kock'){ MY_PTS.enabled=false; MY_PTS.points=0; MY_PTS.rules=[]; MY_PTS.probed=true; return; }
+  if(MY_PTS.loading && !force) return;
+  MY_PTS.loading=true; MY_PTS.err='';
+  try{
+    const r=await afetch('api/points/me',{cache:'no-store'});
+    if(!r.ok) throw 0;
+    const j=await r.json();
+    const was=MY_PTS.enabled;
+    MY_PTS.enabled=!!j.enabled;
+    MY_PTS.points=Number(j.points)||0;
+    MY_PTS.rules=j.rules||[];
+    MY_PTS.probed=true;
+    if(was && !MY_PTS.enabled && tab==='poang') tab='prep';
+  }catch(e){ MY_PTS.err='Kunde inte hämta poäng.'; MY_PTS.enabled=false; MY_PTS.probed=true; }
+  MY_PTS.loading=false;
+  if(role==='kock') render();
+}
 function adminPoints(){
   if(!pointsEnabled()) return `<div class="card"><b>Poängsystemet är av.</b><div class="hint">Slå på det under Gränsvärden om ni vill testa stubben.</div></div>`;
   const rules=PTS.rules.length?`<ul class="hint" style="margin:8px 0 0 18px">${PTS.rules.map(r=>`<li>${esc(r.reason)}: ${r.points} p (max 1/dag)</li>`).join('')}</ul>`:'';
-  const body=PTS.loading?'<p class="hint">Hämtar…</p>':PTS.err?`<p class="err">${esc(PTS.err)}</p>`:!PTS.rows.length?`<p class="hint">Inga poäng än. Stubben delar ut poäng när någon bockar av prep eller får ett förslag godkänt (max 1 per typ och dag).</p>`:
+  const body=PTS.loading?'<p class="hint">Hämtar…</p>':PTS.err?`<p class="err">${esc(PTS.err)}</p>`:!PTS.rows.length?`<p class="hint">Inga poäng än. Poäng delas ut när någon bockar av prep eller får ett förslag godkänt (max 1 per typ och dag).</p>`:
     `<table><tr><th>Namn</th><th>E-post</th><th class="r">Poäng</th></tr>${PTS.rows.map(b=>`<tr><td>${esc(b.namn||'')}</td><td>${esc(b.email||'')}</td><td class="r">${esc(String(b.points))}</td></tr>`).join('')}</table>`;
-  return `<div class="admintro card"><b>Poäng – stub (experimentellt).</b> Visas bara i Admin när systemet är på. Ingen kock-/kökschef-vy än.</div>
+  return `<div class="admintro card"><b>Poäng – stub (experimentellt).</b> Topplista för restaurangen. Kockar ser sitt eget saldo när systemet är på.</div>
     <div class="admbar"><span id="admtoast" class="hint" role="status">${esc(admToast)}</span><button class="btn sec sm" onclick="loadPoints()">Uppdatera</button></div>
+    <section class="card admsup"><h3>Topplista</h3>${body}${rules}</section>`;
+}
+function cookPointsView(){
+  if(!MY_PTS.enabled) return `<div class="card"><b>Poängsystemet är av.</b><div class="hint">Admin kan slå på det under Gränsvärden.</div></div>`;
+  const rules=MY_PTS.rules.length?`<ul class="hint" style="margin:8px 0 0 18px">${MY_PTS.rules.map(r=>`<li>${esc(r.reason)}: ${r.points} p (max 1/dag)</li>`).join('')}</ul>`:'';
+  const body=MY_PTS.loading?'<p class="hint">Hämtar…</p>':MY_PTS.err?`<p class="err">${esc(MY_PTS.err)}</p>`:
+    `<p style="font-size:28px;margin:8px 0"><b>${esc(String(MY_PTS.points))}</b> <span class="hint">poäng</span></p>`;
+  return `<div class="admintro card"><b>Dina poäng.</b> Enkel stub – max 1 poäng per typ och dag.</div>
+    <div class="admbar"><button class="btn sec sm" onclick="loadMyPoints(true)">Uppdatera</button></div>
     <section class="card admsup"><h3>Saldo</h3>${body}${rules}</section>`;
 }
 let CFG_LAYOUT=null, CFG_SUP=null, CFG_SESSION=null, SHEET=DATA.sheet, BASE=DATA.prep, SUP=DATA.sup;
@@ -1016,11 +1045,11 @@ async function setDay(n){ if(SK.timer){ clearTimeout(SK.timer); await pushStock(
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
-function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
+function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang'){ if(role==='admin') loadPoints(); else if(role==='kock') loadMyPoints(true); } if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör, okänd omvandling och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
-  kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
-  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
+  kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.',poang:'<b>Kock:</b> ditt poängsaldo för den här restaurangen (visas bara när admin slagit på poängsystemet).'},
+  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentell topplista (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
 function render(){
   const ten=document.getElementById('tenant');
@@ -1058,7 +1087,7 @@ function render(){
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   document.body.dataset.tab=onKonto?'konto':(ADMINPAGE?(gated?'pin':tab):tab);
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
-    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
+    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
     const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
       ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
@@ -1076,6 +1105,7 @@ function render(){
   else if(role==='chef'&&tab==='forslag') m.innerHTML = chefSuggestView();
   else if(role==='chef') m.innerHTML = orderView();
   else if(role==='admin') m.innerHTML = adminView();
+  else if(role==='kock'&&tab==='poang') m.innerHTML = cookPointsView();
   else if(role==='kock'&&tab==='forslag') m.innerHTML = cookSuggestView();
   else m.innerHTML = cookView();
   if(gated){ const pi=document.getElementById('pinin'); if(pi&&document.activeElement!==pi) pi.focus(); }
@@ -2201,8 +2231,9 @@ function cookView(){
   const going=todo.filter(p=>!checked[p.id]&&p.pagaar).length;
   const pct=todo.length?Math.round(done/todo.length*100):100;
   const mineN=allTodo.filter(p=>cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId()).length;
+  const ptsHint=MY_PTS.enabled?`<p class="hint noprint" style="margin:6px 2px 0"><button class="linkbtn" type="button" onclick="setTab('poang')">Dina poäng: ${esc(String(MY_PTS.points))}</button></p>`:'';
   const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}${going?` · ${going} pågår`:''}</span></div>
-    <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>
+    <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>${ptsHint}
     <div class="bar"><i style="width:${pct}%"></i></div>
     <div class="pgtabs noprint" style="margin-top:10px"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>
     ${cookFull?'':`<div class="pgtabs noprint" style="margin-top:6px"><button class="${cookFilter==='alla'?'on':''}" onclick="setCookFilter('alla')">Alla</button><button class="${cookFilter==='mina'?'on':''}" onclick="setCookFilter('mina')">Mina${mineN?` <span class="pgn">${mineN}</span>`:''}</button></div>
