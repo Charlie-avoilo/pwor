@@ -384,18 +384,53 @@ function auditDaysVal(){
   if(Number.isFinite(n)&&n>=AUDIT_DAYS_MIN&&n<=AUDIT_DAYS_MAX) return Math.round(n);
   return AUDIT_DAYS_DEF;
 }
+function pointsEnabled(){ return !!(CFG_SETTINGS&&CFG_SETTINGS.pointsEnabled===true); }
 function admSetAuditDays(v){
   const n=num(v);
   if(!(n>=AUDIT_DAYS_MIN&&n<=AUDIT_DAYS_MAX)){ admMsg('Spara mellan '+AUDIT_DAYS_MIN+' och '+AUDIT_DAYS_MAX+' dagar.'); if(role==='admin') render(); return; }
-  CFG_SETTINGS={...(CFG_SETTINGS||{}),auditRetentionDays:Math.round(n)}; saveCfg('settings');
+  CFG_SETTINGS={...(CFG_SETTINGS||{}),auditRetentionDays:Math.round(n),pointsEnabled:pointsEnabled()}; saveCfg('settings');
   admMsg('Ändringsloggens sparperiod sparad ('+Math.round(n)+' dagar).');
   if(role==='admin') render();
+}
+function admSetPointsEnabled(on){
+  CFG_SETTINGS={...(CFG_SETTINGS||{}),auditRetentionDays:auditDaysVal(),pointsEnabled:!!on};
+  saveCfg('settings');
+  admMsg(on?'Poängsystem på (experimentellt).':'Poängsystem av.');
+  if(role==='admin'){ if(!on&&tab==='poang') tab='gr'; render(); if(on&&tab==='poang') loadPoints(); }
 }
 function auditRetentionCard(){
   const d=auditDaysVal();
   return `<section class="card admsup"><h3>Ändringslogg – sparperiod</h3>
     <div class="supf"><label>Behåll logg i antal dagar <input type="number" min="${AUDIT_DAYS_MIN}" max="${AUDIT_DAYS_MAX}" step="1" inputmode="numeric" value="${d}" onchange="admSetAuditDays(this.value)" aria-label="Sparperiod för ändringsloggen i dagar"></label></div>
     <p class="hint">Standard ${AUDIT_DAYS_DEF} dagar (tillåtet ${AUDIT_DAYS_MIN}–${AUDIT_DAYS_MAX}). Äldre händelser rensas vid serverstart och ungefär en gång per dygn. Gäller den valda restaurangen.</p></section>`;
+}
+function pointsToggleCard(){
+  const on=pointsEnabled();
+  return `<section class="card admsup"><h3>Poängsystem</h3>
+    <label class="admf" style="display:flex;align-items:center;gap:10px;margin:8px 0"><input type="checkbox" ${on?'checked':''} onchange="admSetPointsEnabled(this.checked)" aria-label="Aktivera poängsystem"> Aktivera poängsystem (experimentellt)</label>
+    <p class="hint">Av som standard. När det är av får ingen poäng och kock/kökschef ser ingen poäng-vy. Stub: 1 poäng per typ och dag (prep avbockad / förslag godkänt). Quan ska lämnas av tills ni vill testa.</p></section>`;
+}
+const PTS={rows:[],rules:[],loading:false,err:'',enabled:false};
+async function loadPoints(){
+  if(!pointsEnabled()){ PTS.rows=[]; PTS.rules=[]; PTS.enabled=false; PTS.err=''; PTS.loading=false; if(role==='admin'&&tab==='poang') render(); return; }
+  PTS.loading=true; PTS.err=''; if(role==='admin'&&tab==='poang') render();
+  try{
+    const r=await afetch('api/points/balances',{cache:'no-store',headers:admHdr()});
+    if(r.status===401){ admExpired(); return; }
+    if(!r.ok) throw 0;
+    const j=await r.json();
+    PTS.enabled=!!j.enabled; PTS.rows=j.balances||[]; PTS.rules=j.rules||[];
+  }catch(e){ PTS.err='Kunde inte hämta poäng.'; PTS.rows=[]; }
+  PTS.loading=false; if(role==='admin'&&tab==='poang') render();
+}
+function adminPoints(){
+  if(!pointsEnabled()) return `<div class="card"><b>Poängsystemet är av.</b><div class="hint">Slå på det under Gränsvärden om ni vill testa stubben.</div></div>`;
+  const rules=PTS.rules.length?`<ul class="hint" style="margin:8px 0 0 18px">${PTS.rules.map(r=>`<li>${esc(r.reason)}: ${r.points} p (max 1/dag)</li>`).join('')}</ul>`:'';
+  const body=PTS.loading?'<p class="hint">Hämtar…</p>':PTS.err?`<p class="err">${esc(PTS.err)}</p>`:!PTS.rows.length?`<p class="hint">Inga poäng än. Stubben delar ut poäng när någon bockar av prep eller får ett förslag godkänt (max 1 per typ och dag).</p>`:
+    `<table><tr><th>Namn</th><th>E-post</th><th class="r">Poäng</th></tr>${PTS.rows.map(b=>`<tr><td>${esc(b.namn||'')}</td><td>${esc(b.email||'')}</td><td class="r">${esc(String(b.points))}</td></tr>`).join('')}</table>`;
+  return `<div class="admintro card"><b>Poäng – stub (experimentellt).</b> Visas bara i Admin när systemet är på. Ingen kock-/kökschef-vy än.</div>
+    <div class="admbar"><span id="admtoast" class="hint" role="status">${esc(admToast)}</span><button class="btn sec sm" onclick="loadPoints()">Uppdatera</button></div>
+    <section class="card admsup"><h3>Saldo</h3>${body}${rules}</section>`;
 }
 let CFG_LAYOUT=null, CFG_SUP=null, CFG_SESSION=null, SHEET=DATA.sheet, BASE=DATA.prep, SUP=DATA.sup;
 const CF={mode:'lokal',timer:null,pend:{},ver:{}};
@@ -655,11 +690,11 @@ async function setDay(n){ if(SK.timer){ clearTimeout(SK.timer); await pushStock(
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
-function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
+function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Powr skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Du ändrar inget i listan.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
-  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
+  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
 function render(){
   const ten=document.getElementById('tenant');
@@ -696,7 +731,7 @@ function render(){
   const gated=ADMINPAGE&&!admAuthed();
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
-    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],['pin','PIN']]:[]);
+    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
     const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
       ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
@@ -1697,6 +1732,7 @@ function adminThr(){
       <div class="supf"><label>Gräns i % <input type="number" min="1" max="500" step="any" inputmode="decimal" value="${v.dev}" onchange="admSetThr('dev',this.value)" aria-label="Gräns avvikelse standardbeställning procent"></label></div>
       <p class="hint">Inom gränsen visas "Nära standard", annars "Mer än" eller "Mindre än" standard. Standard ${d.dev} %.</p></section>
     ${auditRetentionCard()}
+    ${pointsToggleCard()}
     ${custom?`<p><button class="btn sec" onclick="admResetThr()">Återställ gränsvärden till standard</button></p>`:''}`;
 }
 
@@ -1948,7 +1984,7 @@ function adminStd(){
   const skip=res.skipped.length?`<details class="card stdday"><summary>${res.skipped.length} ${res.skipped.length===1?'rad kan':'rader kan'} inte räknas om</summary><table><tr><th>Produkt</th><th>Leverantör</th><th>Varför</th></tr>${res.skipped.map(x=>`<tr><td>${esc(x.produkt)}</td><td>${esc(x.lev)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</table></details>`:'';
   return intro+win+sum+bar+none+groups+sameBox+skip+stdOverridesCard();
 }
-function adminView(){ return tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='pin'?adminPin():adminRows(); }
+function adminView(){ return tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='poang'?adminPoints():tab==='pin'?adminPin():adminRows(); }
 
 const ROLE_LABEL={admin:'Admin',chef:'Kökschef',kock:'Kock'};
 const ROLE_HELP={

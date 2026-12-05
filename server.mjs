@@ -179,8 +179,8 @@ function auditJson(value) {
 }
 
 async function audit(auth, restaurant, action, objectKey, endpoint, beforeValue, afterValue, meta = {}) {
-  await sql(`insert into audit_event (restaurant_slug, user_id, user_email, action, object_key, before_value, after_value, endpoint, meta)
-             values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9::jsonb)`, [
+  const rows = await sql(`insert into audit_event (restaurant_slug, user_id, user_email, action, object_key, before_value, after_value, endpoint, meta)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9::jsonb) returning id`, [
     restaurant,
     auth?.user?.id ?? null,
     auth?.user?.email ?? "okand",
@@ -191,6 +191,63 @@ async function audit(auth, restaurant, action, objectKey, endpoint, beforeValue,
     endpoint,
     auditJson(meta || {}) ?? "{}"
   ]);
+  return rows[0]?.id ?? null;
+}
+
+// --- Experimental points stub (off by default; see settings.pointsEnabled) ---
+// Rules map audit-ish kitchen actions → points. Anti-gaming notes (placeholder):
+// - Cap: at most one award per (user, restaurant, rule_key, Stockholm day).
+// - Prep checkoff only awards when checked flips false→true (not uncheck/recheck spam same day after first).
+// - Suggestion points go to the suggester, not the chef who accepted.
+// - Future: ignore rapid toggle storms, require meaningful prep rows, decay, role caps, etc.
+const POINTS_RULES = {
+  "prep.checkoff": { points: 1, reason: "Prep avbockad" },
+  "suggestion.accepted": { points: 1, reason: "Förslag godkänt" },
+};
+async function readSettings(slug) {
+  try {
+    const rows = await sql("select value from app_config where restaurant_slug=$1 and key='settings'", [slug || "quan"]);
+    return rows[0]?.value && typeof rows[0].value === "object" ? rows[0].value : {};
+  } catch {
+    return {};
+  }
+}
+async function pointsEnabled(slug) {
+  const v = await readSettings(slug);
+  return v.pointsEnabled === true;
+}
+async function awardPoints({ restaurant, userId, userEmail, ruleKey, auditEventId = null, meta = {} }) {
+  try {
+    if (!userId || !restaurant) return false;
+    const rule = POINTS_RULES[ruleKey];
+    if (!rule) return false;
+    if (!(await pointsEnabled(restaurant))) return false;
+    const day = todaySE();
+    const pts = Math.trunc(Number(rule.points)) || 0;
+    if (!pts) return false;
+    // Unique index enforces the daily-per-rule cap; ON CONFLICT DO NOTHING avoids races.
+    const inserted = await sql(
+      `insert into points_event (restaurant_slug, user_id, user_email, points, reason, rule_key, day, audit_event_id, meta)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
+       on conflict (restaurant_slug, user_id, rule_key, day) do nothing
+       returning id`,
+      [restaurant, userId, String(userEmail || ""), pts, rule.reason, ruleKey, day, auditEventId, auditJson(meta) ?? "{}"]
+    );
+    if (!inserted.length) return false;
+    await sql(
+      `insert into points_balance (restaurant_slug, user_id, user_email, points, updated_at)
+       values ($1,$2,$3,$4,now())
+       on conflict (restaurant_slug, user_id) do update set
+         points = points_balance.points + excluded.points,
+         user_email = excluded.user_email,
+         updated_at = now()`,
+      [restaurant, userId, String(userEmail || ""), pts]
+    );
+    return true;
+  } catch (e) {
+    console.error("points award failed:", e?.message || e);
+    return false;
+  }
 }
 
 const AUDIT_RETENTION_DEFAULT = 90;
@@ -679,6 +736,32 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { rows: safe });
     }
 
+    if (url.pathname === "/api/points/balances" && req.method === "GET") {
+      if (!(await needAdminPin(req, res))) return;
+      const enabled = await pointsEnabled(R);
+      if (!enabled) return send(res, 200, { enabled: false, balances: [], rules: [] });
+      const rows = await sql(
+        `select b.user_id, b.user_email, b.points, b.updated_at, coalesce(u.namn, b.user_email) as namn
+           from points_balance b
+           left join app_user u on u.id = b.user_id
+          where b.restaurant_slug=$1
+          order by b.points desc, namn asc
+          limit 200`,
+        [R]
+      );
+      return send(res, 200, {
+        enabled: true,
+        balances: rows.map((r) => ({
+          userId: r.user_id,
+          email: r.user_email,
+          namn: r.namn,
+          points: r.points,
+          updatedAt: r.updated_at,
+        })),
+        rules: Object.entries(POINTS_RULES).map(([key, v]) => ({ key, points: v.points, reason: v.reason })),
+      });
+    }
+
     if (url.pathname === "/api/state") {
       const day = url.searchParams.get("day") ?? "";
       if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
@@ -725,7 +808,18 @@ const server = http.createServer(async (req, res) => {
                best_on=excluded.best_on, best_lev=excluded.best_lev, best_forp=excluded.best_forp, best_antal=excluded.best_antal,
                checked=excluded.checked, best_ravara=excluded.best_ravara, updated_at=now()`,
             [R, day, id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara]);
-          await audit(a, R, "state.upsert", `${day}:${id}`, ep, prev, next);
+          const auditId = await audit(a, R, "state.upsert", `${day}:${id}`, ep, prev, next);
+          // Points: only when a line becomes checked (prep avbockad). Daily rule cap elsewhere.
+          if (next.checked && !(prev && prev.checked)) {
+            await awardPoints({
+              restaurant: R,
+              userId: a.user.id,
+              userEmail: a.user.email,
+              ruleKey: "prep.checkoff",
+              auditEventId: auditId,
+              meta: { day, lineId: id },
+            });
+          }
         }
         return send(res, 200, { ok: true, saved: entries.length });
       }
@@ -866,10 +960,21 @@ const server = http.createServer(async (req, res) => {
       }
       await sql(`update prep_suggestion set status=$3, decided_by=$4, decided_email=$5, decided_at=now(), decision_note=$6
                  where restaurant_slug=$1 and id=$2`, [R, id, status, a.user.id, a.user.email, note]);
-      await audit(a, R, decision === "accept" ? "suggestion.accept" : "suggestion.reject", `${sug.target_day}:${sug.line_id}`, ep,
+      const auditId = await audit(a, R, decision === "accept" ? "suggestion.accept" : "suggestion.reject", `${sug.target_day}:${sug.line_id}`, ep,
         { status: "pending", suggested_by: sug.suggested_by, suggested_email: sug.suggested_email },
         { status, note, decided_by: a.user.id, decided_email: a.user.email },
         { suggestionId: id });
+      // Points go to the kock who suggested, not the chef/admin who accepted.
+      if (decision === "accept" && sug.suggested_by) {
+        await awardPoints({
+          restaurant: R,
+          userId: sug.suggested_by,
+          userEmail: sug.suggested_email,
+          ruleKey: "suggestion.accepted",
+          auditEventId: auditId,
+          meta: { suggestionId: id, lineId: sug.line_id, targetDay },
+        });
+      }
       return send(res, 200, { ok: true, id, status });
     }
 
@@ -1050,7 +1155,11 @@ const server = http.createServer(async (req, res) => {
           if (!(days >= AUDIT_RETENTION_MIN && days <= AUDIT_RETENTION_MAX)) {
             return send(res, 400, { error: `settings: auditRetentionDays ${AUDIT_RETENTION_MIN}-${AUDIT_RETENTION_MAX}` });
           }
-          body.value = { auditRetentionDays: Math.round(days) };
+          // pointsEnabled defaults off; never auto-enable for Quan or any tenant.
+          body.value = {
+            auditRetentionDays: Math.round(days),
+            pointsEnabled: body.value.pointsEnabled === true,
+          };
         }
         const before = await cur();
         if (body.base !== undefined && before.version !== body.base) return send(res, 409, { error: "Någon annan hann ändra först", key, ...before });
