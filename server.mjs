@@ -160,6 +160,23 @@ async function upsertUserAccount(email, namn, password) {
   return ins[0].id;
 }
 
+const SENSITIVE_KEY = /password|pin|token|secret/i;
+function redactSensitive(value, depth = 0) {
+  if (value == null || depth > 12) return value;
+  if (Array.isArray(value)) return value.map((v) => redactSensitive(v, depth + 1));
+  if (typeof value !== "object") return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (SENSITIVE_KEY.test(String(k))) out[k] = "[redacted]";
+    else out[k] = redactSensitive(v, depth + 1);
+  }
+  return out;
+}
+function auditJson(value) {
+  if (value == null) return null;
+  return JSON.stringify(redactSensitive(value));
+}
+
 async function audit(auth, restaurant, action, objectKey, endpoint, beforeValue, afterValue, meta = {}) {
   await sql(`insert into audit_event (restaurant_slug, user_id, user_email, action, object_key, before_value, after_value, endpoint, meta)
              values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9::jsonb)`, [
@@ -168,10 +185,10 @@ async function audit(auth, restaurant, action, objectKey, endpoint, beforeValue,
     auth?.user?.email ?? "okand",
     action,
     String(objectKey || "-"),
-    beforeValue == null ? null : JSON.stringify(beforeValue),
-    afterValue == null ? null : JSON.stringify(afterValue),
+    auditJson(beforeValue),
+    auditJson(afterValue),
     endpoint,
-    JSON.stringify(meta || {})
+    auditJson(meta || {}) ?? "{}"
   ]);
 }
 
@@ -625,7 +642,14 @@ const server = http.createServer(async (req, res) => {
       if (action) { q += ` and action = $${p.length + 1}`; p.push(action); }
       q += ` order by ts desc limit $${p.length + 1}`; p.push(limit);
       const rows = await sql(q, p);
-      return send(res, 200, { rows });
+      // Redact again on read so older rows and any missed keys never leave the API.
+      const safe = rows.map((r) => ({
+        ...r,
+        before_value: redactSensitive(r.before_value),
+        after_value: redactSensitive(r.after_value),
+        meta: redactSensitive(r.meta) ?? {},
+      }));
+      return send(res, 200, { rows: safe });
     }
 
     if (url.pathname === "/api/state") {

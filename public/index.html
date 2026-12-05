@@ -1701,11 +1701,19 @@ function adminThr(){
 }
 
 const AUD={rows:[],loading:false,err:'',exportMsg:'',f:{from:'',to:'',user:'',action:'',limit:80}};
-const audJson=o=>{ try{ return JSON.stringify(o,null,2); }catch(e){ return String(o); } };
+const AUD_SENS=/password|pin|token|secret/i;
+function audRedact(v, depth){
+  if(v==null||(depth|0)>12) return v;
+  if(Array.isArray(v)) return v.map(x=>audRedact(x,(depth|0)+1));
+  if(typeof v!=='object') return v;
+  const o={}; for(const k of Object.keys(v)) o[k]=AUD_SENS.test(k)?'[redacted]':audRedact(v[k],(depth|0)+1);
+  return o;
+}
+const audJson=o=>{ try{ return JSON.stringify(audRedact(o),null,2); }catch(e){ return String(o); } };
 function audSummary(v){
   if(v==null||v==='') return '';
   let s;
-  try{ s=typeof v==='string'?v:JSON.stringify(v); }catch(e){ s=String(v); }
+  try{ s=typeof v==='string'?v:JSON.stringify(audRedact(v)); }catch(e){ s=String(v); }
   s=String(s).replace(/\s+/g,' ').trim();
   return s.length>240?s.slice(0,237)+'...':s;
 }
@@ -1737,13 +1745,14 @@ function audExportCsv(){
   const headers=['Tidpunkt','Användare','Händelse','Objekt','Före','Efter'];
   const lines=[headers.map(audCsvCell).join(',')];
   for(const r of rows){
+    const before=audRedact(r.before_value), after=audRedact(r.after_value);
     lines.push([
       audStamp(r.ts),
       r.user_email||'',
       r.action||'',
       r.object_key||'',
-      audSummary(r.before_value),
-      audSummary(r.after_value)
+      audSummary(before),
+      audSummary(after)
     ].map(audCsvCell).join(','));
   }
   // BOM so Excel opens Swedish characters correctly
@@ -1760,19 +1769,22 @@ function audExportJson(){
     restaurang:AUTH.restaurant||'',
     filter:{...AUD.f},
     antal:rows.length,
-    rader:rows.map(r=>({
-      tidpunkt:audStamp(r.ts),
-      tidpunkt_iso:r.ts,
-      anvandare:r.user_email||'',
-      handelse:r.action||'',
-      objekt:r.object_key||'',
-      fore_sammanfattning:audSummary(r.before_value),
-      efter_sammanfattning:audSummary(r.after_value),
-      fore:r.before_value??null,
-      efter:r.after_value??null,
-      endpoint:r.endpoint||'',
-      meta:r.meta??null
-    }))
+    rader:rows.map(r=>{
+      const before=audRedact(r.before_value), after=audRedact(r.after_value), meta=audRedact(r.meta);
+      return {
+        tidpunkt:audStamp(r.ts),
+        tidpunkt_iso:r.ts,
+        anvandare:r.user_email||'',
+        handelse:r.action||'',
+        objekt:r.object_key||'',
+        fore_sammanfattning:audSummary(before),
+        efter_sammanfattning:audSummary(after),
+        fore:before??null,
+        efter:after??null,
+        endpoint:r.endpoint||'',
+        meta:meta??null
+      };
+    })
   };
   audDownload(audExportName('json'), JSON.stringify(payload,null,2), 'application/json;charset=utf-8');
   AUD.exportMsg=`Exporterade ${rows.length} rader som JSON (nuvarande filter, ${AUTH.restaurant||'tenant'}).`;
