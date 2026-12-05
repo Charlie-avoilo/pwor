@@ -732,16 +732,34 @@ const server = http.createServer(async (req, res) => {
       if (!rows.length) return send(res, 404, { error: "Förslaget hittades inte" });
       const sug = rows[0];
       if (sug.status !== "pending") return send(res, 409, { error: "Förslaget är redan beslutat" });
+      const targetDay = sug.target_day instanceof Date
+        ? sug.target_day.toISOString().slice(0, 10)
+        : String(sug.target_day ?? "").slice(0, 10);
+      if (!DAY.test(targetDay) || targetDay !== tomorrowSE()) {
+        return send(res, 400, { error: "Förslag får bara beslutas för imorgon" });
+      }
       const status = decision === "accept" ? "accepted" : "rejected";
       if (decision === "accept") {
         const prevState = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked
                                      from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`, [R, sug.target_day, sug.line_id]);
         const prev = prevState[0] || null;
+        const peers = await sql(
+          `select id, suggested_email from prep_suggestion
+           where restaurant_slug=$1 and target_day=$2 and line_id=$3 and status='pending' and id<>$4`,
+          [R, sug.target_day, sug.line_id, id]
+        );
+        let kommentar = String(sug.kommentar || "");
+        // Keep prior chef/cook notes when accepting another cook's suggestion on the same row.
+        if (prev && String(prev.kommentar || "") && kommentar && String(prev.kommentar) !== kommentar) {
+          kommentar = `${prev.kommentar} · ${kommentar}`;
+        } else if (prev && String(prev.kommentar || "") && !kommentar) {
+          kommentar = String(prev.kommentar);
+        }
         const next = {
           x: !!sug.x,
           sats: sug.sats == null ? null : Number(sug.sats),
           gor: String(sug.gor || ""),
-          kommentar: String(sug.kommentar || "") || (prev ? String(prev.kommentar || "") : ""),
+          kommentar,
           best_on: prev ? !!prev.best_on : false,
           best_lev: prev ? String(prev.best_lev || "") : "",
           best_forp: prev ? String(prev.best_forp || "") : "",
@@ -754,7 +772,11 @@ const server = http.createServer(async (req, res) => {
                    on conflict (restaurant_slug, day, line_id) do update set
                      x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar, updated_at=now()`,
           [R, sug.target_day, sug.line_id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara]);
-        await audit(a, R, "suggestion.accept.apply", `${sug.target_day}:${sug.line_id}`, ep, prev, next, { suggestionId: id });
+        await audit(a, R, "suggestion.accept.apply", `${targetDay}:${sug.line_id}`, ep, prev, next, {
+          suggestionId: id,
+          peerPending: peers.length,
+          peerEmails: peers.map((p) => p.suggested_email).filter(Boolean)
+        });
       }
       await sql(`update prep_suggestion set status=$3, decided_by=$4, decided_email=$5, decided_at=now(), decision_note=$6
                  where restaurant_slug=$1 and id=$2`, [R, id, status, a.user.id, a.user.email, note]);

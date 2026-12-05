@@ -177,6 +177,15 @@ body[data-role=admin] .rolebar{border-left-color:#1d4ed8;background:#eef3ff}
 main{padding-bottom:96px}
 .pl.on{background:#fff6f0;box-shadow:inset 5px 0 0 #b91c1c}
 .pl.on .nm{font-weight:700}
+.sugdec{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(92px,.85fr) minmax(0,1fr);border-bottom:1px solid #444;background:#fff8f3;font-size:14px}
+.sugdec>div{padding:5px 6px;border-left:1px solid #e8ddd4;min-height:36px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.sugdec>div:first-child{border-left:0}
+.sugdec .who{font-weight:700;overflow-wrap:anywhere}
+.sugdec .when{color:#6b7280;font-size:12px}
+.sugdec .multi{font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:999px;padding:1px 7px}
+.sugdec .acts{justify-content:flex-end}
+.sugdec .acts .btn{min-height:34px;padding:4px 10px;font-size:13px;width:auto}
+@media(max-width:520px){.sugdec{grid-template-columns:1fr}.sugdec .acts{justify-content:flex-start}}
 .pl:not(.on):not(.sh):not(.hd) .nm{color:#444}
 .pl .gl1{display:flex;align-items:center;gap:5px;width:100%;min-width:0}
 .pl .gl2{display:flex;align-items:center;gap:5px;width:100%;flex-wrap:wrap}
@@ -619,7 +628,7 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
-  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Powr skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon. Godkänn för att lägga in i prepdagen, eller avvisa.'},
+  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Powr skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Du ändrar inget i listan.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
   admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
@@ -690,6 +699,11 @@ function dockHtml(){
   if(role==='kock'&&tab==='forslag'){
     const n=Object.values(SUG.draft).filter(d=>d&&d.x).length;
     return `<div class="dockin"><div class="docktx"><b>${n} förslag</b><span>samma lista som prep · bara imorgon</span></div><button class="btn" onclick="submitCookSuggestions()">Skicka förslag</button></div>`;
+  }
+  if(role==='chef'&&tab==='forslag'){
+    const n=(SUG.rows||[]).length;
+    const lines=new Set((SUG.rows||[]).map(r=>r.line_id)).size;
+    return `<div class="dockin"><div class="docktx"><b>${n} öppna förslag</b><span>${lines?`${lines} rader · `:''}samma lista som prep · bara imorgon</span></div><button class="btn sec" onclick="loadChefSuggestions()">Uppdatera</button></div>`;
   }
   if(role==='kock'){
     const todo=prep.filter(p=>p.x), done=todo.filter(p=>checked[p.id]).length;
@@ -1318,6 +1332,72 @@ function cookSuggestView(){
     <div class="actions noprint" style="margin:0 0 12px"><button class="btn" onclick="submitCookSuggestions()">Skicka ${n} förslag</button></div>`;
 }
 
+function chefSugMap(){
+  const m={};
+  for(const row of SUG.rows||[]){
+    if(row.status && row.status!=='pending') continue;
+    (m[row.line_id]||(m[row.line_id]=[])).push(row);
+  }
+  return m;
+}
+function chefSugQty(row, meta){
+  if(row.sats>0) return fmt(row.sats)+' <small>sats</small>';
+  if(row.gor) return esc(row.gor);
+  if(meta && meta.typ==='recept') return '<small>sats</small>';
+  return '—';
+}
+function chefReviewLineHtml(p, z, sugs){
+  const has=!!(sugs&&sugs.length);
+  const multi=has&&sugs.length>1;
+  const link=p.typ==='recept'&&DATA.recipes[p.recept];
+  const sub=multi?`<span class="stl">${sugs.length} kockar har föreslagit</span>`:(has?`<span class="stl">Förslag från kock</span>`:'');
+  const nm=`<div class="nmwrap"><span class="nm ${link?'tap':''}" ${link?`onclick="openCard('${jsq(p.recept)}')" title="Visa receptkort"`:''}>${esc(p.namn)}</span>${sub}</div>`;
+  let val='';
+  if(has&&!multi){
+    val=`<div class="gl1"><span class="xs-mark on">X</span><span>${chefSugQty(sugs[0],p)}</span></div>`;
+  } else if(has){
+    val=`<div class="gl1"><span class="xs-mark on">X</span><span>${sugs.length} förslag</span></div>`;
+  } else {
+    val=`<div class="gl1"><span class="xs-mark"></span><span></span></div>`;
+  }
+  const kom=(!multi&&has&&sugs[0].kommentar)?esc(sugs[0].kommentar):'';
+  let html=`<div class="pl ln ${z?'z':''} ${has?'on':''} ${!has?'auto':''}"><div class="c1">${nm}</div><div class="gn c2">${val}</div><div class="c3"><span class="hint">${kom}</span></div></div>`;
+  if(has){
+    html+=sugs.map(row=>{
+      const when=row.suggested_at?new Date(row.suggested_at).toLocaleString('sv-SE',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'}):'';
+      const who=row.suggested_email||'kock';
+      return `<div class="sugdec" data-sug="${row.id}">
+        <div><span class="who">${esc(who)}</span><span class="when">${esc(when)}</span>${multi?`<span class="multi">samma rad</span>`:''}</div>
+        <div class="gl1"><span class="xs-mark on">X</span><span>${chefSugQty(row,p)}</span>${row.kommentar&&multi?`<i>${esc(row.kommentar)}</i>`:''}</div>
+        <div class="acts">
+          <button type="button" class="btn sm" onclick="decideSuggestion(${row.id},'accept')">Godkänn</button>
+          <button type="button" class="btn sec sm" onclick="decideSuggestion(${row.id},'reject')">Avvisa</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  return html;
+}
+function chefReviewColHtml(sida, kol){
+  const by=chefSugMap();
+  let rows=`<div class="pl hd"><div></div><div>Göra ny</div><div>Kommentar</div></div>`;
+  SHEET.filter(s=>s.sida===sida&&s.kol===kol).forEach(s=>{
+    const lines=blankPrep().filter(p=>p.sida===sida&&p.kol===kol&&p.sektion===s.namn);
+    const nSug=lines.reduce((a,p)=>a+((by[p.id]||[]).length),0);
+    rows+=`<div class="pl sh"><div><span class="nm">${esc(s.namn)}</span>${nSug?`<span class="shc">${nSug} förslag</span>`:''}</div><div></div><div></div></div>`;
+    let z=false;
+    lines.forEach(p=>{ rows+=chefReviewLineHtml(p,z,by[p.id]||[]); z=!z; });
+  });
+  return `<div class="col">${rows}</div>`;
+}
+function chefReviewPaper(){
+  const by=chefSugMap();
+  const cnt=n=>blankPrep().filter(p=>p.sida===n&&by[p.id]).reduce((a,p)=>a+(by[p.id].length),0);
+  const pages=PAGENR.map(n=>`<div class="sida ${sidaNr===n?'on':''}" id="sida${n}"><div class="sheetcols">${chefReviewColHtml(n,0)}${chefReviewColHtml(n,1)}</div></div>`).join('');
+  const head=`<b>FÖRSLAG IMORGON · ${esc(pgName(sidaNr).toUpperCase())}</b><span class="daynav">Imorgon: ${esc(labelForKey(tomorrowKey()))}</span>`;
+  return `<div class="pgtabs noprint">${PAGENR.map(n=>`<button class="${sidaNr===n?'on':''}" onclick="setSida(${n})">${pgName(n)}${cnt(n)?` <span class="pgn">${cnt(n)}</span>`:''}</button>`).join('')}</div>
+    <div class="paper"><div class="paperhead">${head}</div>${pages}</div>`;
+}
 async function loadChefSuggestions(){
   if(SUG.loading) return; SUG.loading=true; SUG.err='';
   const day=tomorrowKey(); SUG.day=day;
@@ -1329,42 +1409,34 @@ async function loadChefSuggestions(){
   SUG.loading=false;
   if(role==='chef'&&tab==='forslag'){
     const m=document.getElementById('main'); if(m) m.innerHTML=chefSuggestView();
+    const d=document.getElementById('dock'); if(d){ d.innerHTML=dockHtml(); d.style.display=d.innerHTML?'':'none'; }
   }
 }
 async function decideSuggestion(id, decision){
-  SUG.err='';
+  SUG.err=''; SUG.msg='';
   try{
     const r=await afetch('api/suggestions/decide',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,decision})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error||'http');
-    SUG.msg=decision==='accept'?'Förslaget är godkänt och inlagt på imorgon.':'Förslaget är avvisat.';
+    const cur=(SUG.rows||[]).find(y=>Number(y.id)===Number(id));
+    const left=(SUG.rows||[]).filter(x=>Number(x.id)!==Number(id)&&cur&&x.line_id===cur.line_id);
+    if(decision==='accept'){
+      SUG.msg=left.length
+        ? 'Förslaget är godkänt och inlagt på imorgon. Andra kockars förslag på samma rad ligger kvar tills du godkänner eller avvisar dem.'
+        : 'Förslaget är godkänt och inlagt på imorgon.';
+    } else SUG.msg='Förslaget är avvisat.';
     await loadChefSuggestions();
   }catch(e){ SUG.err=e.message||'Kunde inte besluta.'; const m=document.getElementById('main'); if(m) m.innerHTML=chefSuggestView(); }
 }
 function chefSuggestView(){
   const day=tomorrowKey();
-  const rows=SUG.rows||[];
-  const body=rows.length?rows.map(row=>{
-    const meta=lineMeta(row.line_id);
-    const qty=row.sats>0?fmt(row.sats)+' sats':(row.gor?esc(row.gor):'—');
-    const when=row.suggested_at?new Date(row.suggested_at).toLocaleString('sv-SE',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'}):'';
-    return `<div class="card" style="margin:0 0 10px;padding:12px">
-      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline">
-        <div><b>${esc(meta.namn||row.line_id)}</b> <span class="chip">${esc(meta.sektion||'')}</span></div>
-        <span class="hint">${esc(row.suggested_email||'')} · ${esc(when)}</span>
-      </div>
-      <p style="margin:8px 0 4px">Göra ny: <b>X</b> · ${qty}${row.kommentar?` · <i>${esc(row.kommentar)}</i>`:''}</p>
-      <div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-        <button class="btn" onclick="decideSuggestion(${row.id},'accept')">Godkänn</button>
-        <button class="btn sec" onclick="decideSuggestion(${row.id},'reject')">Avvisa</button>
-      </div>
-    </div>`;
-  }).join(''):`<div class="card empty"><b>Inga öppna förslag.</b><br>När kockar skickar förslag för ${esc(labelForKey(day))} syns de här.</div>`;
-  return `<div class="sumstrip"><div><h2 style="margin:0">Förslag till imorgon</h2><span class="hint">${esc(labelForKey(day))}</span></div>
-    <button class="btn sec sm" onclick="loadChefSuggestions()">Uppdatera</button></div>
-    ${SUG.err?`<p class="hint" style="color:var(--bad,#a33)">${esc(SUG.err)}</p>`:''}
-    ${SUG.msg?`<p class="hint">${esc(SUG.msg)}</p>`:''}
-    ${body}`;
+  const n=(SUG.rows||[]).length;
+  const multi=Object.values(chefSugMap()).some(a=>a.length>1);
+  return `<div class="howto noprint"><span><b class="k">X</b> kockens förslag att göra ny imorgon</span><span>Samma sidor som preplistan (Lucka/Grill/Fritös/Lunch)</span><span>Godkänn eller avvisa per kock${multi?' · flera kockar kan dela rad':''}</span></div>
+    ${SUG.err?`<p class="hint noprint" style="color:var(--bad,#a33)">${esc(SUG.err)}</p>`:''}
+    ${SUG.msg?`<p class="hint noprint">${esc(SUG.msg)}</p>`:''}
+    ${!n?`<div class="card empty noprint"><b>Inga öppna förslag.</b><br>När kockar skickar förslag för ${esc(labelForKey(day))} syns de här på rätt sida.</div>`:''}
+    ${chefReviewPaper()}`;
 }
 
 function scale(m,f){ const n=num(m); return isNaN(n)?m:fmt(n*f); }
