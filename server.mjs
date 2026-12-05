@@ -954,15 +954,40 @@ export async function handleRequest(req, res) {
       });
     }
 
+    if (url.pathname === "/api/cooks" && req.method === "GET") {
+      // Kitchen-facing list of cooks for optional prep assignment (no Admin PIN).
+      if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
+      const rows = await sql(
+        `select u.id, u.email, u.namn
+           from user_restaurant_role ur
+           join app_user u on u.id = ur.user_id
+          where ur.restaurant_slug = $1 and ur.role = 'kock' and u.active = true
+          order by lower(u.namn), lower(u.email)`,
+        [R],
+      );
+      return send(res, 200, {
+        cooks: rows.map((r) => ({ id: Number(r.id), email: r.email, namn: r.namn })),
+      });
+    }
+
     if (url.pathname === "/api/state") {
       const day = url.searchParams.get("day") ?? "";
       if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
       if (req.method === "GET") {
         const rows = await sql(
-          `select line_id, x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked, updated_at
-             from prep_line_state where restaurant_slug=$1 and day = $2`, [R, day]);
+          `select s.line_id, s.x, s.sats::float8 as sats, s.gor, s.kommentar, s.best_on, s.best_ravara, s.best_lev, s.best_forp,
+                  s.best_antal::float8 as best_antal, s.checked, s.assigned_user_id, u.email as assigned_email, u.namn as assigned_namn, s.updated_at
+             from prep_line_state s
+             left join app_user u on u.id = s.assigned_user_id
+            where s.restaurant_slug=$1 and s.day = $2`, [R, day]);
         const lines = {};
-        for (const r of rows) { const { line_id, ...rest } = r; lines[line_id] = rest; }
+        for (const r of rows) {
+          const { line_id, assigned_user_id, ...rest } = r;
+          lines[line_id] = {
+            ...rest,
+            assigned_user_id: assigned_user_id == null ? null : Number(assigned_user_id),
+          };
+        }
         return send(res, 200, { day, lines });
       }
       if (req.method === "PUT") {
@@ -973,9 +998,10 @@ export async function handleRequest(req, res) {
         const entries = Object.entries(body.lines ?? {}).slice(0, 500);
         for (const [id, s] of entries) {
           if (typeof id !== "string" || id.length > 40) continue;
-          const prevRows = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked
+          const prevRows = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked, assigned_user_id
                                      from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`, [R, day, id]);
           const prev = prevRows[0] || null;
+          if (prev && prev.assigned_user_id != null) prev.assigned_user_id = Number(prev.assigned_user_id);
           let next;
           if (isKock) {
             next = {
@@ -988,18 +1014,48 @@ export async function handleRequest(req, res) {
               best_forp: prev ? String(prev.best_forp || "") : "",
               best_antal: prev ? Number(prev.best_antal) || 0 : 0,
               checked: !!s.checked,
-              best_ravara: prev ? String(prev.best_ravara || "") : ""
+              best_ravara: prev ? String(prev.best_ravara || "") : "",
+              assigned_user_id: prev ? prev.assigned_user_id : null,
             };
           } else {
-            next = { x: !!s.x, sats: s.sats == null || s.sats === "" ? null : Number(s.sats), gor: String(s.gor ?? "").slice(0, 500), kommentar: String(s.kommentar ?? "").slice(0, 500), best_on: !!s.best_on, best_lev: String(s.best_lev ?? "").slice(0, 80), best_forp: String(s.best_forp ?? "").slice(0, 120), best_antal: Number(s.best_antal) || 0, checked: !!s.checked, best_ravara: String(s.best_ravara ?? "").slice(0, 120) };
+            let assignedUserId = prev ? prev.assigned_user_id : null;
+            if (Object.prototype.hasOwnProperty.call(s, "assigned_user_id")) {
+              if (s.assigned_user_id == null || s.assigned_user_id === "") {
+                assignedUserId = null;
+              } else {
+                const uid = Number(s.assigned_user_id);
+                if (Number.isFinite(uid) && uid >= 1) {
+                  const okCook = await sql(
+                    `select u.id from app_user u
+                       join user_restaurant_role ur on ur.user_id = u.id
+                      where u.id = $1 and ur.restaurant_slug = $2 and ur.role = 'kock' and u.active = true`,
+                    [uid, R],
+                  );
+                  if (okCook.length) assignedUserId = uid;
+                }
+              }
+            }
+            next = {
+              x: !!s.x,
+              sats: s.sats == null || s.sats === "" ? null : Number(s.sats),
+              gor: String(s.gor ?? "").slice(0, 500),
+              kommentar: String(s.kommentar ?? "").slice(0, 500),
+              best_on: !!s.best_on,
+              best_lev: String(s.best_lev ?? "").slice(0, 80),
+              best_forp: String(s.best_forp ?? "").slice(0, 120),
+              best_antal: Number(s.best_antal) || 0,
+              checked: !!s.checked,
+              best_ravara: String(s.best_ravara ?? "").slice(0, 120),
+              assigned_user_id: assignedUserId,
+            };
           }
           await sql(
-            `insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, updated_at)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
+            `insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, assigned_user_id, updated_at)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
              on conflict (restaurant_slug, day, line_id) do update set x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar,
                best_on=excluded.best_on, best_lev=excluded.best_lev, best_forp=excluded.best_forp, best_antal=excluded.best_antal,
-               checked=excluded.checked, best_ravara=excluded.best_ravara, updated_at=now()`,
-            [R, day, id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara]);
+               checked=excluded.checked, best_ravara=excluded.best_ravara, assigned_user_id=excluded.assigned_user_id, updated_at=now()`,
+            [R, day, id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara, next.assigned_user_id]);
           const auditId = await audit(a, R, "state.upsert", `${day}:${id}`, ep, prev, next);
           // Points: only when a line becomes checked (prep avbockad). Daily rule cap elsewhere.
           if (next.checked && !(prev && prev.checked)) {
@@ -1112,9 +1168,10 @@ export async function handleRequest(req, res) {
       }
       const status = decision === "accept" ? "accepted" : "rejected";
       if (decision === "accept") {
-        const prevState = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked
+        const prevState = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked, assigned_user_id
                                      from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`, [R, sug.target_day, sug.line_id]);
         const prev = prevState[0] || null;
+        if (prev && prev.assigned_user_id != null) prev.assigned_user_id = Number(prev.assigned_user_id);
         const peers = await sql(
           `select id, suggested_email from prep_suggestion
            where restaurant_slug=$1 and target_day=$2 and line_id=$3 and status='pending' and id<>$4`,
@@ -1137,13 +1194,14 @@ export async function handleRequest(req, res) {
           best_forp: prev ? String(prev.best_forp || "") : "",
           best_antal: prev ? Number(prev.best_antal) || 0 : 0,
           checked: prev ? !!prev.checked : false,
-          best_ravara: prev ? String(prev.best_ravara || "") : ""
+          best_ravara: prev ? String(prev.best_ravara || "") : "",
+          assigned_user_id: prev ? prev.assigned_user_id : null,
         };
-        await sql(`insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, updated_at)
-                   values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
+        await sql(`insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, assigned_user_id, updated_at)
+                   values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
                    on conflict (restaurant_slug, day, line_id) do update set
                      x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar, updated_at=now()`,
-          [R, sug.target_day, sug.line_id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara]);
+          [R, sug.target_day, sug.line_id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara, next.assigned_user_id]);
         await audit(a, R, "suggestion.accept.apply", `${targetDay}:${sug.line_id}`, ep, prev, next, {
           suggestionId: id,
           peerPending: peers.length,
