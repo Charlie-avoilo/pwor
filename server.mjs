@@ -576,9 +576,10 @@ const needAdminPin = async (req, res) => {
   return null;
 };
 
-const server = http.createServer(async (req, res) => {
+/** Shared request handler for local Node HTTP and Vercel serverless. */
+export async function handleRequest(req, res) {
   try {
-    const url = new URL(req.url, "http://x");
+    const url = new URL(req.url || "/", "http://x");
 
     if (url.pathname === "/api/auth/login" && req.method === "POST") {
       await ensureSeeded();
@@ -1376,15 +1377,24 @@ const server = http.createServer(async (req, res) => {
     console.error(e);
     send(res, 500, { error: "serverfel" });
   }
+}
+
+const server = http.createServer((req, res) => {
+  handleRequest(req, res);
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`PWOR prototyp-app på http://localhost:${PORT}`);
-  if (!bootAdminPin()) {
-    console.warn("Admin unlock: " + ADMIN_PIN_MISSING_SV);
-  }
-  pruneAuditEvents().catch((e) => console.error("audit prune on boot failed:", e?.message || e));
-  setInterval(() => {
-    pruneAuditEvents().catch((e) => console.error("audit prune daily failed:", e?.message || e));
-  }, 24 * 3600 * 1000).unref?.();
-});
+// Vercel sets VERCEL=1 and uses api/index.mjs → handleRequest. Local / Cursor Apps still listen.
+if (!process.env.VERCEL) {
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`PWOR prototyp-app på http://localhost:${PORT}`);
+    if (!bootAdminPin()) {
+      console.warn("Admin unlock: " + ADMIN_PIN_MISSING_SV);
+    }
+    pruneAuditEvents().catch((e) => console.error("audit prune on boot failed:", e?.message || e));
+    setInterval(() => {
+      pruneAuditEvents().catch((e) => console.error("audit prune daily failed:", e?.message || e));
+    }, 24 * 3600 * 1000).unref?.();
+  });
+}
+
+export default handleRequest;
