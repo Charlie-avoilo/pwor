@@ -175,6 +175,41 @@ async function audit(auth, restaurant, action, objectKey, endpoint, beforeValue,
   ]);
 }
 
+const AUDIT_RETENTION_DEFAULT = 90;
+const AUDIT_RETENTION_MIN = 7;
+const AUDIT_RETENTION_MAX = 730;
+const clampAuditDays = (n) => {
+  const x = Number(n);
+  if (!Number.isFinite(x)) return AUDIT_RETENTION_DEFAULT;
+  return Math.max(AUDIT_RETENTION_MIN, Math.min(AUDIT_RETENTION_MAX, Math.round(x)));
+};
+async function auditRetentionDays(slug) {
+  try {
+    const rows = await sql("select value from app_config where restaurant_slug=$1 and key='settings'", [slug || "quan"]);
+    const v = rows[0]?.value || {};
+    return clampAuditDays(v.auditRetentionDays ?? AUDIT_RETENTION_DEFAULT);
+  } catch (e) {
+    return AUDIT_RETENTION_DEFAULT;
+  }
+}
+async function pruneAuditEvents() {
+  await ensureSeeded();
+  const restaurants = await sql("select slug from restaurant");
+  let deleted = 0;
+  for (const r of restaurants) {
+    const days = await auditRetentionDays(r.slug);
+    const gone = await sql(
+      `delete from audit_event
+       where restaurant_slug=$1 and ts < (now() - ($2::int * interval '1 day'))
+       returning id`,
+      [r.slug, days]
+    );
+    deleted += gone.length;
+  }
+  if (deleted) console.log(`audit prune: removed ${deleted} row(s)`);
+  return deleted;
+}
+
 async function authFromReq(req, { required = true } = {}) {
   await ensureSeeded();
   const raw = String(req.headers["x-auth-token"] ?? "").trim();
@@ -935,7 +970,9 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/api/config") {
       const key = (url.searchParams.get("key") ?? "").trim();
-      if (!["layout", "suppliers", "thresholds", "std", "session"].includes(key)) return send(res, 400, { error: "key=layout|suppliers|thresholds|std|session krävs" });
+      if (!["layout", "suppliers", "thresholds", "std", "session", "settings"].includes(key)) {
+        return send(res, 400, { error: "key=layout|suppliers|thresholds|std|session|settings krävs" });
+      }
       const cur = async () => {
         const rows = await sql("select value, updated_at from app_config where restaurant_slug=$1 and key = $2", [R, key]);
         return rows.length ? { value: rows[0].value, version: new Date(rows[0].updated_at).getTime() } : { value: null, version: null };
@@ -949,6 +986,13 @@ const server = http.createServer(async (req, res) => {
           const abs = Number(body.value.absoluteHours), idle = Number(body.value.idleMinutes);
           if (!(abs >= 1 && abs <= 168) || !(idle >= 5 && idle <= 24 * 60)) return send(res, 400, { error: "session: absoluteHours 1-168, idleMinutes 5-1440" });
           body.value = { absoluteHours: Math.round(abs), idleMinutes: Math.round(idle) };
+        }
+        if (key === "settings") {
+          const days = Number(body.value.auditRetentionDays);
+          if (!(days >= AUDIT_RETENTION_MIN && days <= AUDIT_RETENTION_MAX)) {
+            return send(res, 400, { error: `settings: auditRetentionDays ${AUDIT_RETENTION_MIN}-${AUDIT_RETENTION_MAX}` });
+          }
+          body.value = { auditRetentionDays: Math.round(days) };
         }
         const before = await cur();
         if (body.base !== undefined && before.version !== body.base) return send(res, 409, { error: "Någon annan hann ändra först", key, ...before });
@@ -975,4 +1019,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, "0.0.0.0", () => console.log(`Powr prototyp-app på http://localhost:${PORT}`));
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`Powr prototyp-app på http://localhost:${PORT}`);
+  pruneAuditEvents().catch((e) => console.error("audit prune on boot failed:", e?.message || e));
+  setInterval(() => {
+    pruneAuditEvents().catch((e) => console.error("audit prune daily failed:", e?.message || e));
+  }, 24 * 3600 * 1000).unref?.();
+});

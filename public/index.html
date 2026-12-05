@@ -376,7 +376,27 @@ let tab = role==='chef' ? 'lista' : role==='kock' ? 'prep' : 'rader';
 let DEF = {};
 let defMode = 'lokal', defPend = {}, defTimer = null;
 let CFG_STD=null; const STD0=JSON.parse(JSON.stringify(DATA.kalk.std||{}));
-let CFG_THR=null; const KDEF={thresh:DATA.kalk.thresh,dev:DATA.kalk.dev};
+let CFG_THR=null; let CFG_SETTINGS=null;
+const KDEF={thresh:DATA.kalk.thresh,dev:DATA.kalk.dev};
+const AUDIT_DAYS_DEF=90, AUDIT_DAYS_MIN=7, AUDIT_DAYS_MAX=730;
+function auditDaysVal(){
+  const n=Number(CFG_SETTINGS&&CFG_SETTINGS.auditRetentionDays);
+  if(Number.isFinite(n)&&n>=AUDIT_DAYS_MIN&&n<=AUDIT_DAYS_MAX) return Math.round(n);
+  return AUDIT_DAYS_DEF;
+}
+function admSetAuditDays(v){
+  const n=num(v);
+  if(!(n>=AUDIT_DAYS_MIN&&n<=AUDIT_DAYS_MAX)){ admMsg('Spara mellan '+AUDIT_DAYS_MIN+' och '+AUDIT_DAYS_MAX+' dagar.'); if(role==='admin') render(); return; }
+  CFG_SETTINGS={...(CFG_SETTINGS||{}),auditRetentionDays:Math.round(n)}; saveCfg('settings');
+  admMsg('Ändringsloggens sparperiod sparad ('+Math.round(n)+' dagar).');
+  if(role==='admin') render();
+}
+function auditRetentionCard(){
+  const d=auditDaysVal();
+  return `<section class="card admsup"><h3>Ändringslogg – sparperiod</h3>
+    <div class="supf"><label>Behåll logg i antal dagar <input type="number" min="${AUDIT_DAYS_MIN}" max="${AUDIT_DAYS_MAX}" step="1" inputmode="numeric" value="${d}" onchange="admSetAuditDays(this.value)" aria-label="Sparperiod för ändringsloggen i dagar"></label></div>
+    <p class="hint">Standard ${AUDIT_DAYS_DEF} dagar (tillåtet ${AUDIT_DAYS_MIN}–${AUDIT_DAYS_MAX}). Äldre händelser rensas vid serverstart och ungefär en gång per dygn. Gäller den valda restaurangen.</p></section>`;
+}
 let CFG_LAYOUT=null, CFG_SUP=null, CFG_SESSION=null, SHEET=DATA.sheet, BASE=DATA.prep, SUP=DATA.sup;
 const CF={mode:'lokal',timer:null,pend:{},ver:{}};
 const PAGES={1:'Lucka',2:'Grill',3:'Fritös',4:'Lunch'}, PAGENR=[1,2,3,4], LAYOUT_V=4;
@@ -404,14 +424,14 @@ function applyConfig(){ migrateLayout(CFG_LAYOUT); DATA.kalk.std=effStd(); SHEET
 function skey(o){ return JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((a,x)=>{a[x]=v[x];return a;},{}):v); }
 async function fetchCfg(key){ try{ const r=await afetch('api/config?key='+key,{cache:'no-store'}); if(r.ok){ const j=await r.json(); return {ok:true,value:j.value,version:j.version==null?null:j.version}; } }catch(e){} return {ok:false}; }
 async function loadConfig(){
-  let l=null,s=null,h=null,q=null,ss=null;
-  try{ l=JSON.parse(localStorage.getItem(tkey('powr_layout'))||'null'); s=JSON.parse(localStorage.getItem(tkey('powr_suppliers'))||'null'); h=JSON.parse(localStorage.getItem(tkey('powr_thresholds'))||'null'); q=JSON.parse(localStorage.getItem(tkey('powr_std'))||'null'); ss=JSON.parse(localStorage.getItem(tkey('powr_session'))||'null'); }catch(e){}
-  const [a,b,c,d,e]=await Promise.all([fetchCfg('layout'),fetchCfg('suppliers'),fetchCfg('thresholds'),fetchCfg('std'),fetchCfg('session')]);
-  if(a.ok&&b.ok&&c.ok){ CF.mode='server'; l=a.value; s=b.value; h=c.value; CF.ver={layout:a.version,suppliers:b.version,thresholds:c.version}; if(d.ok){ q=d.value; CF.ver.std=d.version; } if(e.ok){ ss=e.value; CF.ver.session=e.version; } }
-  CFG_LAYOUT=l; CFG_SUP=s; CFG_THR=h; CFG_STD=q; CFG_SESSION=ss; applyConfig();
+  let l=null,s=null,h=null,q=null,ss=null,st=null;
+  try{ l=JSON.parse(localStorage.getItem(tkey('powr_layout'))||'null'); s=JSON.parse(localStorage.getItem(tkey('powr_suppliers'))||'null'); h=JSON.parse(localStorage.getItem(tkey('powr_thresholds'))||'null'); q=JSON.parse(localStorage.getItem(tkey('powr_std'))||'null'); ss=JSON.parse(localStorage.getItem(tkey('powr_session'))||'null'); st=JSON.parse(localStorage.getItem(tkey('powr_settings'))||'null'); }catch(e){}
+  const [a,b,c,d,e,f]=await Promise.all([fetchCfg('layout'),fetchCfg('suppliers'),fetchCfg('thresholds'),fetchCfg('std'),fetchCfg('session'),fetchCfg('settings')]);
+  if(a.ok&&b.ok&&c.ok){ CF.mode='server'; l=a.value; s=b.value; h=c.value; CF.ver={layout:a.version,suppliers:b.version,thresholds:c.version}; if(d.ok){ q=d.value; CF.ver.std=d.version; } if(e.ok){ ss=e.value; CF.ver.session=e.version; } if(f.ok){ st=f.value; CF.ver.settings=f.version; } }
+  CFG_LAYOUT=l; CFG_SUP=s; CFG_THR=h; CFG_STD=q; CFG_SESSION=ss; CFG_SETTINGS=st; applyConfig();
 }
-const CFGLS={layout:'layout',suppliers:'suppliers',thresholds:'thresholds',std:'std',session:'session'};
-const cfgVal=k=>k==='layout'?CFG_LAYOUT:k==='suppliers'?CFG_SUP:k==='std'?CFG_STD:k==='session'?CFG_SESSION:CFG_THR;
+const CFGLS={layout:'layout',suppliers:'suppliers',thresholds:'thresholds',std:'std',session:'session',settings:'settings'};
+const cfgVal=k=>k==='layout'?CFG_LAYOUT:k==='suppliers'?CFG_SUP:k==='std'?CFG_STD:k==='session'?CFG_SESSION:k==='settings'?CFG_SETTINGS:CFG_THR;
 function saveCfg(key){
   try{ const v=cfgVal(key), k=tkey('powr_'+CFGLS[key]); if(v==null) localStorage.removeItem(k); else localStorage.setItem(k,JSON.stringify(v)); }catch(e){}
   applyConfig();
@@ -434,7 +454,7 @@ async function pushCfg(){
   }
 }
 function adoptCfg(k,v,ver){
-  if(k==='layout') CFG_LAYOUT=v; else if(k==='suppliers') CFG_SUP=v; else if(k==='std') CFG_STD=v; else if(k==='session') CFG_SESSION=v; else CFG_THR=v;
+  if(k==='layout') CFG_LAYOUT=v; else if(k==='suppliers') CFG_SUP=v; else if(k==='std') CFG_STD=v; else if(k==='session') CFG_SESSION=v; else if(k==='settings') CFG_SETTINGS=v; else CFG_THR=v;
   CF.ver[k]=ver==null?null:ver;
   try{ const ls=tkey('powr_'+CFGLS[k]); if(v==null) localStorage.removeItem(ls); else localStorage.setItem(ls,JSON.stringify(v)); }catch(e){}
   applyConfig();
@@ -1676,6 +1696,7 @@ function adminThr(){
     <section class="card admsup"><h3>Avvikelse mot standardbeställning</h3>
       <div class="supf"><label>Gräns i % <input type="number" min="1" max="500" step="any" inputmode="decimal" value="${v.dev}" onchange="admSetThr('dev',this.value)" aria-label="Gräns avvikelse standardbeställning procent"></label></div>
       <p class="hint">Inom gränsen visas "Nära standard", annars "Mer än" eller "Mindre än" standard. Standard ${d.dev} %.</p></section>
+    ${auditRetentionCard()}
     ${custom?`<p><button class="btn sec" onclick="admResetThr()">Återställ gränsvärden till standard</button></p>`:''}`;
 }
 
@@ -1793,7 +1814,10 @@ function auditView(){
   const rows=(AUD.rows||[]).map(r=>`<div class="audrow"><div class="audmeta"><b>${esc(new Date(r.ts).toLocaleString('sv-SE'))}</b><span class="audact">${esc(r.action)}</span><span>${esc(r.user_email)}</span><span>${esc(r.endpoint)}</span></div>
     <div class="audkv"><b>Objekt:</b> ${esc(r.object_key)}</div>
     <details><summary>Före / efter</summary><div class="audkv"><b>Före</b><div class="audjson">${esc(audJson(r.before_value))}</div></div><div class="audkv"><b>Efter</b><div class="audjson">${esc(audJson(r.after_value))}</div></div></details></div>`).join('');
-  return `<div class="admintro card"><b>Ändringslogg.</b> Visar vem som ändrade vad och när för den valda restaurangen.</div>${filt}${rows||'<div class="card">Inga händelser med nuvarande filter.</div>'}`;
+  return `<div class="admintro card"><b>Ändringslogg.</b> Visar vem som ändrade vad och när för den valda restaurangen.</div>
+    <div class="admbar"><span id="admtoast" class="hint" role="status">${esc(admToast)}</span></div>
+    ${auditRetentionCard()}
+    ${filt}${rows||'<div class="card">Inga händelser med nuvarande filter.</div>'}`;
 }
 const STDV={state:'idle',days:[],res:null,sel:{},undo:[],toast:'',busy:false};
 const STD_MINCH=0.05;
