@@ -1331,6 +1331,89 @@ export async function handleRequest(req, res) {
       return send(res, 405, { error: "method" });
     }
 
+    if (url.pathname === "/api/order-snapshot") {
+      // Låst beställningsunderlag (POWR-28): chef/admin läser och låser; kock får läsa.
+      const day = url.searchParams.get("day") ?? "";
+      if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+      const rowOf = async () => {
+        const rows = await sql(
+          `select day::text as day, locked, locked_at, locked_by_user_id, locked_by_email,
+                  unlocked_at, unlocked_by_email, payload, flags, updated_at
+             from order_snapshot where restaurant_slug=$1 and day=$2`, [R, day]);
+        return rows[0] || null;
+      };
+      const shape = (row) => row ? {
+        day: row.day,
+        locked: !!row.locked,
+        locked_at: row.locked_at ? new Date(row.locked_at).toISOString() : null,
+        locked_by_user_id: row.locked_by_user_id ?? null,
+        locked_by_email: row.locked_by_email || "",
+        unlocked_at: row.unlocked_at ? new Date(row.unlocked_at).toISOString() : null,
+        unlocked_by_email: row.unlocked_by_email || "",
+        payload: row.payload,
+        flags: row.flags || {},
+        updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+      } : { day, locked: false, payload: null, flags: {} };
+
+      if (req.method === "GET") {
+        if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
+        return send(res, 200, shape(await rowOf()));
+      }
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        if (!body || typeof body.payload !== "object" || body.payload == null || Array.isArray(body.payload)) {
+          return send(res, 400, { error: "payload (objekt) krävs" });
+        }
+        const raw = JSON.stringify(body.payload);
+        if (raw.length > 900_000) return send(res, 400, { error: "payload för stor" });
+        const flags = (body.flags && typeof body.flags === "object" && !Array.isArray(body.flags)) ? body.flags : {};
+        const force = body.force === true;
+        const prev = await rowOf();
+        if (prev?.locked && !force) {
+          return send(res, 409, { error: "Ögonblicksbilden är redan låst. Skicka force=true för att ersätta.", ...shape(prev) });
+        }
+        const email = a.user?.email || "";
+        const uid = a.user?.id ?? null;
+        await sql(
+          `insert into order_snapshot (
+             restaurant_slug, day, locked, locked_at, locked_by_user_id, locked_by_email,
+             unlocked_at, unlocked_by_email, payload, flags, updated_at
+           ) values ($1,$2,true,now(),$3,$4,null,'',$5::jsonb,$6::jsonb,now())
+           on conflict (restaurant_slug, day) do update set
+             locked=true,
+             locked_at=now(),
+             locked_by_user_id=excluded.locked_by_user_id,
+             locked_by_email=excluded.locked_by_email,
+             unlocked_at=null,
+             unlocked_by_email='',
+             payload=excluded.payload,
+             flags=excluded.flags,
+             updated_at=now()`,
+          [R, day, uid, email, raw, JSON.stringify(flags)]
+        );
+        const next = await rowOf();
+        await audit(a, R, force && prev?.locked ? "order-snapshot.replace" : "order-snapshot.lock", day, ep,
+          prev ? { locked: prev.locked, flags: prev.flags, locked_by_email: prev.locked_by_email } : null,
+          { locked: true, flags, locked_by_email: email });
+        return send(res, 200, { ok: true, ...shape(next) });
+      }
+      if (req.method === "DELETE") {
+        const prev = await rowOf();
+        if (!prev) return send(res, 200, { ok: true, day, locked: false, payload: null, flags: {} });
+        const email = a.user?.email || "";
+        await sql(
+          `update order_snapshot set locked=false, unlocked_at=now(), unlocked_by_email=$3, updated_at=now()
+            where restaurant_slug=$1 and day=$2`, [R, day, email]);
+        const next = await rowOf();
+        await audit(a, R, "order-snapshot.unlock", day, ep,
+          { locked: prev.locked, locked_by_email: prev.locked_by_email },
+          { locked: false, unlocked_by_email: email });
+        return send(res, 200, { ok: true, ...shape(next) });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
     if (url.pathname === "/api/orderlog") {
       // Faktiskt beställt is kökschef/admin only — kock must not read or write orderlog.
       if (!(await needRole(req, res, ["admin", "chef"]))) return;
