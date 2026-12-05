@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
+import { promisify } from "node:util";
 import { sql, dbBackend } from "./db.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -68,7 +69,12 @@ const readBody = (req) => new Promise((resolve, reject) => {
 
 const fails = new Map();
 const clientIp = (req) => String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
-const passHash = (pw, salt) => crypto.scryptSync(String(pw), salt, 32).toString("hex");
+// Async scrypt (libuv threadpool) — same salt/keylen/defaults as former scryptSync so existing hashes verify.
+const scryptAsync = promisify(crypto.scrypt);
+const passHash = async (pw, salt) => {
+  const buf = await scryptAsync(String(pw), salt, 32);
+  return Buffer.from(buf).toString("hex");
+};
 const tokenRaw = () => crypto.randomBytes(32).toString("hex");
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 async function sessionPolicy(slug) {
@@ -99,7 +105,7 @@ async function upsertUser(email, namn, pw, role, restaurantSlug = "quan") {
   const rows = await sql("select id from app_user where lower(email)=lower($1)", [email]);
   let id;
   const salt = crypto.randomBytes(16).toString("hex");
-  const hash = passHash(pw, salt);
+  const hash = await passHash(pw, salt);
   if (!rows.length) {
     const ins = await sql("insert into app_user (email, namn, pw_salt, pw_hash, active) values ($1,$2,$3,$4,true) returning id", [email, namn, salt, hash]);
     id = ins[0].id;
@@ -147,7 +153,7 @@ async function upsertUserAccount(email, namn, password) {
     const id = rows[0].id;
     if (password) {
       const salt = crypto.randomBytes(16).toString('hex');
-      const hash = passHash(password, salt);
+      const hash = await passHash(password, salt);
       await sql("update app_user set namn=$2, pw_salt=$3, pw_hash=$4, active=true where id=$1", [id, nm, salt, hash]);
     } else {
       await sql("update app_user set namn=$2, active=true where id=$1", [id, nm]);
@@ -156,7 +162,7 @@ async function upsertUserAccount(email, namn, password) {
   }
   if (!password) throw new Error('Lösenord krävs för ny användare');
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = passHash(password, salt);
+  const hash = await passHash(password, salt);
   const ins = await sql("insert into app_user (email, namn, pw_salt, pw_hash, active) values ($1,$2,$3,$4,true) returning id", [clean, nm, salt, hash]);
   return ins[0].id;
 }
@@ -419,7 +425,8 @@ const server = http.createServer(async (req, res) => {
       const pw = String(body.password ?? "");
       if (!email || !pw) return send(res, 400, { error: "E-post och lösenord krävs" });
       const u = await sql("select id, email, namn, pw_salt, pw_hash, active from app_user where lower(email)=lower($1)", [email]);
-      if (!u.length || !u[0].active || !same(passHash(pw, u[0].pw_salt), u[0].pw_hash)) {
+      const ok = u.length && u[0].active && same(await passHash(pw, u[0].pw_salt), u[0].pw_hash);
+      if (!ok) {
         f.n += 1; if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
         fails.set(ip, f);
         return send(res, 401, { error: "Fel e-post eller lösenord" });
@@ -480,9 +487,9 @@ const server = http.createServer(async (req, res) => {
       if (!currentPassword || !newPassword) return send(res, 400, { error: "Nuvarande och nytt lösenord krävs" });
       if (newPassword.length < 8 || newPassword.length > 72) return send(res, 400, { error: "Nytt lösenord ska vara 8-72 tecken" });
       const u = await sql("select id, pw_salt, pw_hash from app_user where id=$1", [a.user.id]);
-      if (!u.length || !same(passHash(currentPassword, u[0].pw_salt), u[0].pw_hash)) return send(res, 401, { error: "Fel nuvarande lösenord" });
+      if (!u.length || !same(await passHash(currentPassword, u[0].pw_salt), u[0].pw_hash)) return send(res, 401, { error: "Fel nuvarande lösenord" });
       const salt = crypto.randomBytes(16).toString("hex");
-      const hash = passHash(newPassword, salt);
+      const hash = await passHash(newPassword, salt);
       await sql("update app_user set pw_salt=$2, pw_hash=$3 where id=$1", [a.user.id, salt, hash]);
       const raw = String(req.headers["x-auth-token"] ?? "").trim();
       await sql("delete from auth_session where user_id=$1 and token_hash<>$2", [a.user.id, sha(raw)]);
