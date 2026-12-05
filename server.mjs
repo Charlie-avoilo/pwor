@@ -67,12 +67,16 @@ let seedPromise = null;
 async function upsertUser(email, namn, pw, role, restaurantSlug = "quan") {
   const rows = await sql("select id from app_user where lower(email)=lower($1)", [email]);
   let id;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = passHash(pw, salt);
   if (!rows.length) {
-    const salt = crypto.randomBytes(16).toString("hex");
-    const hash = passHash(pw, salt);
     const ins = await sql("insert into app_user (email, namn, pw_salt, pw_hash, active) values ($1,$2,$3,$4,true) returning id", [email, namn, salt, hash]);
     id = ins[0].id;
-  } else id = rows[0].id;
+  } else {
+    id = rows[0].id;
+    // Re-apply env/Cursor secret passwords on every boot so updated secrets unlock login.
+    await sql("update app_user set namn=$2, pw_salt=$3, pw_hash=$4, active=true where id=$1", [id, namn, salt, hash]);
+  }
   await sql(`insert into user_restaurant_role (user_id, restaurant_slug, role)
              values ($1,$2,$3)
              on conflict (user_id, restaurant_slug) do update set role=excluded.role`, [id, restaurantSlug, role]);
@@ -331,11 +335,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === "/api/health" && req.method === "GET") {
       // Probe DB lightly so hosting issues show up without requiring login.
-      // Never include connection strings — only whether the platform injected a URL.
+      // Never include connection strings or secret values — only booleans.
       const declared = await getDeclaredDatabase();
       const databaseUrlSet = getDatabaseUrl() !== "";
+      const seedSecrets = {
+        adminPassword: !!envOrNull("POWR_ADMIN_PASSWORD"),
+        chefPassword: !!envOrNull("POWR_CHEF_PASSWORD"),
+        kockPassword: !!envOrNull("POWR_KOCK_PASSWORD"),
+        adminPin: !!envOrNull("POWR_ADMIN_PIN"),
+      };
       let db = dbBackend();
       let migrate = "skipped";
+      let seedUsers = null;
       try {
         if (db === "postgres") {
           await sql("select 1 as ok");
@@ -343,11 +354,14 @@ const server = http.createServer(async (req, res) => {
         } else {
           migrate = "pglite";
         }
+        await ensureSeeded();
+        const n = await sql("select count(*)::int as n from app_user");
+        seedUsers = n[0]?.n ?? 0;
       } catch (e) {
         console.error("health db probe failed:", e?.message || e);
-        return send(res, 500, { ok: false, db, declared, databaseUrlSet, migrate: "error", error: "serverfel" });
+        return send(res, 500, { ok: false, db, declared, databaseUrlSet, seedSecrets, migrate: "error", error: "serverfel" });
       }
-      return send(res, 200, { ok: true, db, declared, databaseUrlSet, migrate });
+      return send(res, 200, { ok: true, db, declared, databaseUrlSet, seedSecrets, seedUsers, migrate });
     }
 
     const a = await needAuth(req, res);

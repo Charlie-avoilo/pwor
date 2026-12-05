@@ -322,7 +322,7 @@ function authView(){
     <label class="row">Restaurang<select id="authRest">${ropts||'<option value="quan">Quan</option>'}</select></label>
     <div class="err" id="authErr">${esc(AUTH.msg||'')}</div>
     <button class="btn full" type="submit">Logga in</button>
-    <p class="hint" style="margin-top:8px">Demo-konton för Quan skapas automatiskt i databasen (kan ändras via serverns miljövariabler).</p></form>`;
+    <p class="hint" style="margin-top:8px">Quan-konton: <code>admin@quan.local</code>, <code>chef@quan.local</code>, <code>kock@quan.local</code> — lösenorden är de du sparat i Cursor Secrets.</p></form>`;
 }
 async function authLogin(){
   const email=((document.getElementById('authEmail')||{}).value||'').trim();
