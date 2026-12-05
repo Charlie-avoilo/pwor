@@ -749,8 +749,81 @@ function reflow(){
   const cur=allStates(); for(const id in cur) if(!(id in P.snap)) P.snap[id]=JSON.stringify(cur[id]);
 }
 
-const UNIT_OPTS=['g','kg','ml','cl','dl','l','msk','tsk','st','förp','knippe','burk','påse','låda','bit','kartong'];
+const UNIT_OPTS=['g','kg','ml','cl','dl','l','msk','tsk','nypa','st','förp','knippe','burk','påse','låda','bit','kartong'];
 function defUnit(n){ const r=DATA.kalk.rav[n]; return r&&UNIT_OPTS.includes(r.b)?r.b:'kg'; }
+
+/* --- POWR-20 BEGIN: centralized Fas 0 unit conversion ---
+ * preferences.md: 1 l = 1000 g (1 dl = 100 g); nypa=5 g, msk=15 g, tsk=5 g;
+ * piece grams via rav.spk (st/kg): Solovitlök≈12 g, Koreanska päron≈100 g,
+ * Tonkaböna ≈80 st / 280 g burk. Vitlök is merged into Solovitlök.
+ * Do not invent pack sizes — see saknade-forpackningar.md.
+ */
+const FAS0_G_PER_L=1000;
+const FAS0_SPOON_G={nypa:5,msk:15,tsk:5};
+function unitTyp(u){ const U=(DATA.kalk&&DATA.kalk.units)||{}; return U[u]?U[u][0]:(u?'annan':''); }
+function unitFac(u){ const U=(DATA.kalk&&DATA.kalk.units)||{}; return U[u]?U[u][1]:null; }
+function gramsPerLiterOf(name){ const K=DATA.kalk,r=K&&K.rav&&K.rav[name]; return r&&r.gpl>0?r.gpl:((K&&K.gPerL)||FAS0_G_PER_L); }
+function stPerKgOf(name){ const r=DATA.kalk&&DATA.kalk.rav&&DATA.kalk.rav[name]; return r&&r.spk>0?r.spk:null; }
+function gramsPerPieceOf(name){ const spk=stPerKgOf(name); return spk?1000/spk:null; }
+function unknownConvFlag(fromU,toU){ return 'Okänd omvandling ('+(fromU||'?')+' → '+(toU||'?')+')'; }
+function isUnknownConvFlag(s){ return /^Okänd omvandling\b/i.test(String(s||''))||/^Omräkning saknas\b/i.test(String(s||'')); }
+/** Convert recipe amount toward råvara internal unit. {ok,value,internal,flag}. */
+function convertRecipeAmount(name,amount,unit){
+  const K=DATA.kalk, rv=K&&K.rav&&K.rav[name];
+  const isn=v=>typeof v==='number'&&isFinite(v);
+  if(!isn(amount)) return {ok:false,value:null,internal:'',flag:null};
+  if(!rv) return {ok:false,value:null,internal:'',flag:'Råvara saknas i Råvaror'};
+  const t=unitTyp(unit), E=gramsPerLiterOf(name);
+  const bt=rv.b?unitTyp(rv.b):'';
+  let hi='';
+  if(bt==='massa'||bt==='volym') hi='g';
+  else if(rv.b) hi=rv.b;
+  else if(t==='massa'||t==='volym') hi='g';
+  else hi=unit||'';
+  let jv=null;
+  if(hi==='g'){
+    if(t==='massa'||t==='volym'){
+      const f=unitFac(unit);
+      if(isn(f)) jv=amount*f*(t==='volym'?E/1000:1);
+    } else if(unit==='st'&&rv.spk>0) jv=amount/rv.spk*1000;
+  } else if(unit===hi) jv=amount;
+  else if(hi==='st'&&(t==='massa'||t==='volym')&&rv.spk>0){
+    const f=unitFac(unit);
+    if(isn(f)) jv=amount*f*(t==='volym'?E/1000:1)/1000*rv.spk;
+  }
+  if(!isn(jv)) return {ok:false,value:null,internal:hi,flag:unknownConvFlag(unit,hi)};
+  return {ok:true,value:jv,internal:hi,flag:null};
+}
+/** Per-line conversion flags for receptkort (Swedish, same spirit as order flags). */
+function recipeCardFlags(recipeName){
+  const r=DATA.recipes&&DATA.recipes[recipeName]; if(!r) return [];
+  const out=[], seen={};
+  (r.rader||[]).forEach(l=>{
+    if(l.sub) return;
+    const raw=String(l.mangd==null?'':l.mangd).trim();
+    const m=num(l.mangd);
+    if(!raw||!isFinite(m)){
+      if(!raw&&!String(l.enhet||'').trim()){
+        const k=l.ing+'|efter';
+        if(!seen[k]){ seen[k]=1; out.push({ing:l.ing,flag:'Mängd saknas (efter smak), ej med i behovet',kind:'unit'}); }
+      }
+      return;
+    }
+    const c=convertRecipeAmount(l.ing,m,l.enhet||'');
+    if(!c.ok&&c.flag){
+      const k=l.ing+'|'+c.flag;
+      if(!seen[k]){ seen[k]=1; out.push({ing:l.ing,flag:c.flag,kind:isUnknownConvFlag(c.flag)?'conv':'unit',enhet:l.enhet||''}); }
+      return;
+    }
+    if(DATA.kalk.approx&&DATA.kalk.approx[l.ing]){
+      const flag='Ungefärlig omräkning: '+DATA.kalk.approx[l.ing];
+      const k=l.ing+'|'+flag;
+      if(!seen[k]){ seen[k]=1; out.push({ing:l.ing,flag,kind:'unit',approx:true}); }
+    }
+  });
+  return out;
+}
+/* --- POWR-20 END --- */
 const unitOf=n=>(STOCK[n]&&STOCK[n].enhet)||stockUnit[n]||defUnit(n);
 function ravKey(v){ v=String(v||'').trim().toLowerCase(); return Object.keys(DATA.kalk.rav).find(n=>n.toLowerCase()===v)||null; }
 function saveStockLocal(){ try{ localStorage.setItem(tkey('powr_stock')+'_'+dayKey(),JSON.stringify(STOCK)); localStorage.setItem(tkey('powr_buffers'),JSON.stringify(BUF)); }catch(e){} }
@@ -928,7 +1001,7 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
-  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
+  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör, okänd omvandling och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
   admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
@@ -1208,14 +1281,13 @@ function chefList(){
 
 function kalkCalc(satsBy,opt){
   opt=opt||{}; const STK=opt.stock||{}, BUF=opt.buf||{};
-  const K=DATA.kalk, R=DATA.recipes, U=K.units;
-  const typ=u=>U[u]?U[u][0]:(u?'annan':'');
-  const fac=u=>U[u]?U[u][1]:null;
+  const K=DATA.kalk, R=DATA.recipes;
+  const typ=unitTyp, fac=unitFac;
   const isn=v=>typeof v==='number'&&isFinite(v);
   const mn=v=>{ const n=num(v); return isFinite(n)?n:null; };
   const r6=x=>Math.round(x*1e6)/1e6;
-  const gpl=n=>{ const r=K.rav[n]; return r&&r.gpl>0?r.gpl:K.gPerL; };
-  const yieldG=name=>{ const r=R[name]; if(!r||!isn(r.ym)) return null; const t=typ(r.yu); return (t==='massa'||t==='volym') ? r.ym*fac(r.yu)*(t==='volym'?K.gPerL/1000:1) : null; };
+  const gpl=gramsPerLiterOf;
+  const yieldG=name=>{ const r=R[name]; if(!r||!isn(r.ym)) return null; const t=typ(r.yu); return (t==='massa'||t==='volym') ? r.ym*fac(r.yu)*(t==='volym'?(K.gPerL||FAS0_G_PER_L)/1000:1) : null; };
 
   const rows=[];
   Object.keys(R).forEach(rn=>R[rn].rader.forEach(l=>{
@@ -1296,7 +1368,7 @@ function kalkCalc(satsBy,opt){
     else if(hi==='') jv=null;
     else if(r.u===hi) jv=r.m;
     else if(hi==='st'&&isn(r.g)&&rv.spk>0) jv=r.g/1000*rv.spk;
-    if(!isn(jv)){ const k='Omräkning saknas ('+r.u+' till '+hi+')'; a.flags[k]=(a.flags[k]||0)+1; return; }
+    if(!isn(jv)){ const k=unknownConvFlag(r.u,hi); a.flags[k]=(a.flags[k]||0)+1; return; }
     a.L+=jv*I[r.rec];
   });
 
@@ -1394,12 +1466,11 @@ function kalkCalc(satsBy,opt){
 }
 
 function kalkStdConv(name,Tu){
-  const K=DATA.kalk, U=K.units, R=DATA.recipes||{};
-  const typ=u=>U[u]?U[u][0]:(u?'annan':'');
-  const fac=u=>U[u]?U[u][1]:null;
+  const K=DATA.kalk, R=DATA.recipes||{};
+  const typ=unitTyp, fac=unitFac;
   const isn=v=>typeof v==='number'&&isFinite(v);
   const rv=K.rav[name]; if(!rv||!Tu) return null;
-  const E=rv.gpl>0?rv.gpl:K.gPerL;
+  const E=gramsPerLiterOf(name);
   const bt=rv.b?typ(rv.b):'';
   let J;
   if(bt==='massa'||bt==='volym') J='g';
@@ -1495,13 +1566,15 @@ function calcResult(){ return kalkCalc(calcSats(),{stock:STOCK,buf:BUF}); }
 
 function classifyOrderFlags(res){
   const missingSupplier=(res.noLev||[]).map(x=>({name:x.name,behov:x.behov||'',flags:x.flags||[]}));
-  const unitProblems=[], packProblems=[];
+  const unitProblems=[], packProblems=[], unknownConversion=[];
   const pushU=(name,flag)=>{ if(!unitProblems.some(p=>p.name===name&&p.flag===flag)) unitProblems.push({name,flag}); };
   const pushP=(name,flag)=>{ if(!packProblems.some(p=>p.name===name&&p.flag===flag)) packProblems.push({name,flag}); };
+  const pushC=(name,flag)=>{ if(!unknownConversion.some(p=>p.name===name&&p.flag===flag)) unknownConversion.push({name,flag}); };
   const scan=(name,flags)=>{
     (flags||[]).forEach(f=>{
       const s=String(f);
-      if(/Omräkning saknas|kan inte räknas om|Kan inte avgöra enhet|Enheten |Delrecept|Ungefärlig omräkning|Lager för .+ ej avdraget/i.test(s)) pushU(name,s);
+      if(isUnknownConvFlag(s)) pushC(name,s);
+      else if(/kan inte räknas om|Kan inte avgöra enhet|Enheten |Delrecept|Ungefärlig omräkning|Lager för .+ ej avdraget/i.test(s)) pushU(name,s);
       else if(/Förpackningsstorlek saknas|Förpackningen \(/i.test(s)) pushP(name,s);
     });
   };
@@ -1510,11 +1583,12 @@ function classifyOrderFlags(res){
   (res.flagged||[]).forEach(l=>scan(l.name,l.flags));
   (res.unknown||[]).forEach(n=>pushU(n,'Råvara saknas i Råvaror'));
   return {
-    missingSupplier, unitProblems, packProblems,
+    missingSupplier, unitProblems, packProblems, unknownConversion,
     counts:{
       missingSupplier:missingSupplier.length,
       unit:unitProblems.length,
       pack:packProblems.length,
+      unknownConversion:unknownConversion.length,
       flagged:(res.flagged||[]).length,
       unknown:(res.unknown||[]).length
     }
@@ -1525,7 +1599,8 @@ function flagBadges(flags){
     const s=String(f);
     let kind='lev', label=s;
     if(/Förpackningsstorlek saknas|Förpackningen \(/i.test(s)){ kind='pack'; label=s; }
-    else if(/Omräkning saknas|kan inte räknas om|Kan inte avgöra enhet|Enheten |Delrecept|Ungefärlig|Råvara saknas|Lager för /i.test(s)){ kind='unit'; label=s; }
+    else if(isUnknownConvFlag(s)){ kind='unit'; label='Okänd omvandling'; }
+    else if(/kan inte räknas om|Kan inte avgöra enhet|Enheten |Delrecept|Ungefärlig|Råvara saknas|Lager för /i.test(s)){ kind='unit'; label=s; }
     else if(/leverantör|beställs ej/i.test(s)){ kind='lev'; }
     return `<span class="flagchip ${kind}" title="${esc(s)}">${esc(label)}</span>`;
   }).join('');
@@ -1651,6 +1726,7 @@ function orderProblemNotes(res, flags){
   const f=flags||classifyOrderFlags(res);
   const items=[];
   if(f.counts.missingSupplier) items.push(`<div><span class="flagchip lev">Saknad leverantör</span> <b>${f.counts.missingSupplier} råvar${f.counts.missingSupplier===1?'a':'or'} utan leverantör i Råvaror</b> — ingår inte i beställningen: ${f.missingSupplier.map(x=>esc(x.name)+(x.behov?' '+esc(x.behov):'')).join(', ')}.</div>`);
+  if(f.counts.unknownConversion) items.push(`<div><span class="flagchip unit">Okänd omvandling</span> <b>${f.counts.unknownConversion} omvandling${f.counts.unknownConversion===1?'':'ar'} saknas i tabellen</b> — raden flaggas och övriga rader räknas som vanligt: ${[...new Set(f.unknownConversion.map(x=>x.name+': '+x.flag))].map(esc).join('; ')}.</div>`);
   if(f.counts.unit) items.push(`<div><span class="flagchip unit">Enhetsproblem</span> <b>${f.counts.unit} omräkningsproblem</b> — rätta enhet/utbyte i recept eller Råvaror innan du beställer: ${[...new Set(f.unitProblems.map(x=>x.name))].map(esc).join(', ')}.</div>`);
   if(f.counts.pack) items.push(`<div><span class="flagchip pack">Förpackning</span> <b>${f.counts.pack} förpackningsproblem</b> — saknad eller omöjlig förpackningsstorlek: ${[...new Set(f.packProblems.map(x=>x.name))].map(esc).join(', ')}.</div>`);
   if((res.flagged||[]).length) items.push(`<div><b>Mängd saknas i receptet, ej med i behovet:</b> ${res.flagged.map(x=>esc(x.name)).join(', ')}.</div>`);
@@ -1741,6 +1817,7 @@ function orderText(){
   });
   if(flags.counts&&flags.counts.missingSupplier) t+='\nSaknad leverantör (ingår inte): '+flags.missingSupplier.map(x=>x.name+(x.behov?' '+x.behov:'')).join(', ')+'\n';
   else if(res.noLev.length) t+='\nBehov utan leverantör i Råvaror (ingår inte i beställningen): '+res.noLev.map(x=>x.name+(x.behov?' '+x.behov:'')).join(', ')+'\n';
+  if(flags.counts&&flags.counts.unknownConversion) t+='Okänd omvandling: '+[...new Set(flags.unknownConversion.map(x=>x.name+': '+x.flag))].join('; ')+'\n';
   if(flags.counts&&flags.counts.unit) t+='Enhetsproblem: '+[...new Set(flags.unitProblems.map(x=>x.name+': '+x.flag))].join('; ')+'\n';
   if(flags.counts&&flags.counts.pack) t+='Förpackningsproblem: '+[...new Set(flags.packProblems.map(x=>x.name+': '+x.flag))].join('; ')+'\n';
   if(res.flagged.length) t+='Mängd saknas i recepten (ej med i behovet): '+res.flagged.map(x=>x.name).join(', ')+'\n';
@@ -2035,10 +2112,11 @@ function orderView(){
   if(pend.length) noteItems.push(`<div class="noprint"><b>X men ingen beställning:</b> ${pend.map(([p,i])=>`<button class="btn sec" style="min-height:32px;padding:2px 9px;margin:2px 4px 2px 0" onclick="toggleBest(${i},true)">+ ${esc(p.namn)}</button>`).join('')}</div>`);
   const addable=readOnly?[]:prep.map((p,i)=>[p,i]).filter(([p])=>p.typ==='produkt'&&!p.x&&canOrder(p));
   const addHtml=addable.length?`<div class="card noprint"><b>Lägg till vara att beställa idag</b><div class="admadd" style="padding:8px 0 0"><select id="ordadd" aria-label="Lägg till vara" onchange="orderAdd(this.value)"><option value="">Välj produkt</option>${addable.map(([p,i])=>`<option value="${i}">${esc(p.namn)}</option>`).join('')}</select><span class="hint">Markeras också med X på preplistan.</span></div></div>`:'';
-  const problemOpen=flags.counts&&(flags.counts.missingSupplier||flags.counts.unit||flags.counts.pack||flags.counts.flagged||flags.counts.unknown);
+  const problemOpen=flags.counts&&(flags.counts.missingSupplier||flags.counts.unknownConversion||flags.counts.unit||flags.counts.pack||flags.counts.flagged||flags.counts.unknown);
   const noteHtml = noteItems.length ? `<details class="card ${problemOpen?'problemcard':''}" open style="border-color:${problemOpen?'#fecaca':'#f3d98a'}"><summary><b>Att kolla innan du beställer (${noteItems.length})</b>${problemOpen?` <span class="chip bad">problem</span>`:''}</summary><div style="margin-top:8px;display:grid;gap:6px">${noteItems.join('')}</div></details>` : '';
   const flagChips=[
     flags.counts&&flags.counts.missingSupplier?`<span class="chip bad">${flags.counts.missingSupplier} saknar leverantör</span>`:'',
+    flags.counts&&flags.counts.unknownConversion?`<span class="chip bad">${flags.counts.unknownConversion} okänd omvandling</span>`:'',
     flags.counts&&flags.counts.unit?`<span class="chip bad">${flags.counts.unit} enhetsproblem</span>`:'',
     flags.counts&&flags.counts.pack?`<span class="chip warn">${flags.counts.pack} förpackningsproblem</span>`:'',
     SNAP.locked&&showingLocked?`<span class="chip lock">låst bild</span>`:'',
@@ -2057,7 +2135,7 @@ function orderView(){
     <button type="button" class="btn sec" onclick="setTab('lista')">Tillbaka till preplistan</button>
   </div>
   <div id="toast" class="hint noprint" style="min-height:18px" role="status">PWOR skickar ingen order. Kopiera, CSV, PDF eller utskrift — beställ själv i portal, mejl eller telefon.</div>
-  <div class="legend2 noprint"><span class="chip warn">Kolla lager först</span> behovet är under ${Math.round(DATA.kalk.thresh*100)} % av förpackningen, titta på hyllan innan du beställer. <span class="flagchip lev">Saknad leverantör</span> <span class="flagchip unit">Enhetsproblem</span> <span class="flagchip pack">Förpackning</span> måste rättas innan listan används. <span class="chip ok">Nära standard</span><span class="chip more">Mer än standard</span><span class="chip warn">Mindre än standard</span> jämför med Standardbeställning (gräns ${Math.round(DATA.kalk.dev*100)} %).</div>
+  <div class="legend2 noprint"><span class="chip warn">Kolla lager först</span> behovet är under ${Math.round(DATA.kalk.thresh*100)} % av förpackningen, titta på hyllan innan du beställer. <span class="flagchip lev">Saknad leverantör</span> <span class="flagchip unit">Okänd omvandling</span> <span class="flagchip unit">Enhetsproblem</span> <span class="flagchip pack">Förpackning</span> måste rättas innan listan används. <span class="chip ok">Nära standard</span><span class="chip more">Mer än standard</span><span class="chip warn">Mindre än standard</span> jämför med Standardbeställning (gräns ${Math.round(DATA.kalk.dev*100)} %).</div>
   ${noteHtml}
   ${addHtml}
   ${readOnly?'':stockCard(res)}
@@ -2324,11 +2402,24 @@ function openCard(name){
   const r=DATA.recipes[name]; if(!r) return;
   const p=prep.find(x=>x.recept===name&&x.typ==='recept'&&x.sats>0)||{sats:1};
   p.enhet='sats'; const f=p.sats;
-  const lines = r.rader.map(l=>`<div class="ing"><span>${esc(l.ing)}${l.sub?' <span class="chip">delrecept</span>':''}${l.not_?`<span class="note">${esc(l.not_.length>110?l.not_.slice(0,110)+'...':l.not_)}</span>`:''}</span>
-    <b>${l.mangd?esc(scale(l.mangd,f))+' '+esc(l.enhet):'efter smak'}</b></div>`).join('');
+  const cflags=recipeCardFlags(name);
+  const byIng={}; cflags.forEach(cf=>{ (byIng[cf.ing]=byIng[cf.ing]||[]).push(cf); });
+  const lines = r.rader.map(l=>{
+    const rowFlags=(byIng[l.ing]||[]).map(cf=>{
+      const label=isUnknownConvFlag(cf.flag)?'Okänd omvandling':(cf.approx?'Ungefärlig omräkning':cf.flag);
+      return `<span class="flagchip unit" title="${esc(cf.flag)}">${esc(label)}</span>`;
+    }).join(' ');
+    return `<div class="ing"><span>${esc(l.ing)}${l.sub?' <span class="chip">delrecept</span>':''}${l.not_?`<span class="note">${esc(l.not_.length>110?l.not_.slice(0,110)+'...':l.not_)}</span>`:''}${rowFlags?`<div style="margin-top:4px">${rowFlags}</div>`:''}</span>
+    <b>${l.mangd?esc(scale(l.mangd,f))+' '+esc(l.enhet):'efter smak'}</b></div>`;
+  }).join('');
   const y=(typeof r.ym==='number'&&isFinite(r.ym)&&r.yu)?` · utbyte ${esc(scale(r.ym,f))} ${esc(r.yu)}`:'';
+  const convN=cflags.filter(cf=>isUnknownConvFlag(cf.flag)).length;
+  const flagBanner=cflags.length
+    ? `<div class="meta warnnote" style="margin:10px 0">${convN?`<span class="flagchip unit">Okänd omvandling</span> ${convN} rad${convN===1?'':'er'} kan inte räknas om — övriga rader påverkas inte. `:''}${cflags.length-convN?`<span class="flagchip unit">Enhetsproblem</span> ${cflags.length-convN} övrig${cflags.length-convN===1?'':'a'} flagg${cflags.length-convN===1?'a':'or'}.`:''}</div>`
+    : '';
   document.getElementById('sheet').innerHTML = `<h3>${esc(name)}</h3>
     <div class="sub">${esc(r.kategori)} · mängder för ${fmt(f)} ${esc(p.enhet)}${y}${r.status!=='Komplett'?` · <span class="chip warn">${esc(r.status)}</span>`:''}</div>
+    ${flagBanner}
     ${lines||'<div class="empty">Receptrader saknas i testdatat.</div>'}
     ${r.metod?`<h3 style="font-size:16px;margin-top:14px">Metod</h3><p style="margin:4px 0">${esc(r.metod)}</p>`:''}
     <button class="btn full" style="margin-top:14px" onclick="closeCard()">Stäng</button>`;
