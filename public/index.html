@@ -31,6 +31,11 @@ header{position:sticky;top:0;z-index:5;background:var(--ink);color:#fff;padding:
 nav.tabs{display:flex;gap:4px;margin-top:8px}
 nav.tabs button{flex:1;border:0;background:#3a4048;color:#cbd2da;padding:10px 6px;border-radius:10px 10px 0 0;font-size:15px;font-weight:600;min-height:44px}
 nav.tabs button.on{background:var(--bg);color:var(--ink)}
+nav.tabs .tabbadge{display:inline-block;min-width:1.35em;margin-left:6px;padding:1px 7px;border-radius:999px;background:#c2410c;color:#fff;font-size:12px;font-weight:800;line-height:1.35;vertical-align:middle}
+nav.tabs button.on .tabbadge{background:#c2410c;color:#fff}
+.sugbanner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px;padding:10px 12px;border:1px solid #f0c36d;border-left:6px solid #d97706;border-radius:10px;background:#fff8e6;color:#78350f;font-size:14px}
+.sugbanner b{font-size:15px}
+.sugbanner .lnk{color:#1d4ed8;font-weight:700;font-size:14px;min-height:36px}
 body[data-admin="1"] nav.tabs{flex-wrap:wrap}body[data-admin="1"] nav.tabs button{flex:1 1 auto;border-radius:10px}
 main{max-width:760px;margin:0 auto;padding:14px 12px 90px}
 h2{margin:6px 0 4px;font-size:20px}
@@ -329,7 +334,7 @@ async function authLoad(){
     AUTH.ok=true; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=(j.currentRestaurant&&j.currentRestaurant.slug)||AUTH.restaurant||'quan';
     AUTH.role=(j.currentRestaurant&&j.currentRestaurant.role)||((AUTH.restaurants[0]&&AUTH.restaurants[0].role)||'chef'); if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.msg='';
   }catch(e){ AUTH.ok=false; AUTH.token=''; AUTH.user=null; AUTH.restaurants=[]; AUTH.msg='Sessionen har gått ut. Logga in igen.'; }
-  AUTH.ready=true; authStore(); render(); if(AUTH.ok) await loadDay();
+  AUTH.ready=true; authStore(); render(); if(AUTH.ok){ await loadDay(); await pollPendingSuggestions(true); }
 }
 function authView(){
   const ropts=AUTH.restaurants.map(r=>`<option value="${esc(r.slug)}">${esc(r.namn)} (${r.role==='admin'?'admin':r.role==='kock'?'kock':'kökschef'})</option>`).join('');
@@ -349,12 +354,12 @@ async function authLogin(){
   try{ const r=await rawFetch('api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password,restaurant})});
     const j=await r.json().catch(()=>({})); if(!r.ok){ if(err) err.textContent=j.error||'Kunde inte logga in.'; return; }
     AUTH.token=j.token; AUTH.exp=j.expires||0; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=j.currentRestaurant.slug; AUTH.role=j.currentRestaurant.role; if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.ok=true; AUTH.msg='';
-    authStore(); syncAdminRoute(); render(); await loadDay();
+    authStore(); syncAdminRoute(); render(); await loadDay(); await pollPendingSuggestions(true);
   }catch(e){ if(err) err.textContent='Kunde inte logga in just nu.'; }
 }
 async function authLogout(){
   try{ if(AUTH.token) await afetch('api/auth/logout',{method:'POST'}); }catch(e){}
-  AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null; AUTH.ok=false; AUTH.msg=''; ADM.token=null; ADM.exp=0; ADM.msg=''; authStore(); admStore();
+  AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null; AUTH.ok=false; AUTH.msg=''; ADM.token=null; ADM.exp=0; ADM.msg=''; SUG.pendingCount=0; SUG.rows=[]; authStore(); admStore();
   window.location.hash=''; ADMINPAGE=false; role='chef'; tab='lista'; render();
 }
 function switchRestaurant(v){
@@ -362,7 +367,7 @@ function switchRestaurant(v){
   AUTH.restaurant=v; AUTH.role=hit.role; AUTH.msg=''; authStore();
   if(AUTH.role!=='admin'&&ADMINPAGE){ history.replaceState(null,'',location.pathname+location.search); ADMINPAGE=false; role='chef'; tab='lista'; }
   ADM.token=null; ADM.exp=0; ADM.msg=''; admStore();
-  prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; render(); loadDay();
+  prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; SUG.pendingCount=0; render(); loadDay();
 }
 let tab = role==='chef' ? 'lista' : role==='kock' ? 'prep' : 'rader';
 let DEF = {};
@@ -620,12 +625,13 @@ async function pollRemote(){
     const changed=Object.keys(ns).some(id=>ns[id]!==JSON.stringify(cs[id]));
     if(changed && !P.timer && !P.inflight){ prep=next; checked=nc; P.snap=ns; localStorage.setItem(tkey('powr_state')+'_'+dayKey(),JSON.stringify(allStates())); render(); }
   }catch(e){}
+  await pollPendingSuggestions();
 }
 setInterval(pollRemote,5000);
 async function setDay(n){ if(SK.timer){ clearTimeout(SK.timer); await pushStock(); } dayOff+=n; localStorage.setItem('powr_dayoff',String(dayOff)); loadDay(); }
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); return; } }
+function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Powr skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
@@ -668,7 +674,11 @@ function render(){
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
     : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],['pin','PIN']]:[]);
-  document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>`<button class="${tab===k?'on':''}" onclick="setTab('${k}')">${l}</button>`).join('');
+  document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
+    const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
+      ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
+    return `<button class="${tab===k?'on':''}" onclick="setTab('${k}')">${l}${badge}</button>`;
+  }).join('');
   document.getElementById('rolebar').innerHTML = onKonto ? '<b>Konto:</b> byt lösenord eller logga ut från alla enheter.' : (ROLE_TXT[role][gated?'gate':tab]||'');
   document.getElementById('roleChef').style.display=(AUTH.role==='kock'||onKonto)?'none':'';
   document.getElementById('roleKock').style.display=onKonto?'none':'';
@@ -794,8 +804,13 @@ async function resetAll(){
   prep=blankPrep(); checked={}; P.snap={}; const cur=allStates(); for(const id in cur) P.snap[id]=JSON.stringify(cur[id]); render(); setStat();
 }
 
+function sugBanner(){
+  if(!(role==='chef'&&SUG.pendingCount>0)) return '';
+  const n=SUG.pendingCount;
+  return `<div class="sugbanner noprint" role="status"><b>${n} öppna förslag</b> till imorgon från kockar — ingen e-post/push, kolla fliken Förslag.<button type="button" class="lnk" onclick="setTab('forslag')">Öppna Förslag</button></div>`;
+}
 function chefList(){
-  return `<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Beställer gör du i Beställningsunderlaget</span></div>
+  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Beställer gör du i Beställningsunderlaget</span></div>
   ${paperSheet('chef')}
   <div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button><button class="btn sec" onclick="resetAll()">Nollställ dagens lista</button></div>`;
 }
@@ -1265,7 +1280,29 @@ function cookView(){
 
 function toggle(name,v){ checked[name]=v; save(); render(); }
 
-const SUG={day:null, rows:[], draft:{}, msg:'', loading:false, err:''};
+const SUG={day:null, rows:[], draft:{}, msg:'', loading:false, err:'', pendingCount:0, pendingPoll:false};
+async function pollPendingSuggestions(force){
+  if(!AUTH.ok || P.mode!=='server') return;
+  if(!['chef','admin'].includes(AUTH.role)) return;
+  if(SUG.pendingPoll && !force) return;
+  SUG.pendingPoll=true;
+  try{
+    const day=tomorrowKey();
+    const r=await afetch('api/suggestions?day='+encodeURIComponent(day)+'&status=pending',{cache:'no-store'});
+    if(r.ok){
+      const j=await r.json();
+      const rows=j.rows||[];
+      const n=rows.length;
+      const changed=n!==SUG.pendingCount;
+      SUG.pendingCount=n;
+      if(role==='chef'&&tab==='forslag'&&changed&&!SUG.loading){
+        SUG.rows=rows; SUG.day=day;
+      }
+      if(changed) render();
+    }
+  }catch(e){}
+  SUG.pendingPoll=false;
+}
 function lineName(id){ const p=(prep||[]).find(x=>x.id===id)||blankPrep().find(x=>x.id===id); return p?p.namn:id; }
 function lineMeta(id){ return (prep||[]).find(x=>x.id===id)||blankPrep().find(x=>x.id===id)||{id,namn:id,typ:'',sida:1,sektion:''}; }
 async function loadCookSuggestions(){
@@ -1404,12 +1441,24 @@ async function loadChefSuggestions(){
   try{
     const r=await afetch('api/suggestions?day='+encodeURIComponent(day)+'&status=pending',{cache:'no-store'});
     if(!r.ok) throw new Error('http');
-    const j=await r.json(); SUG.rows=j.rows||[];
-  }catch(e){ SUG.err='Kunde inte hämta förslagen.'; SUG.rows=[]; }
+    const j=await r.json(); SUG.rows=j.rows||[]; SUG.pendingCount=SUG.rows.length;
+  }catch(e){ SUG.err='Kunde inte hämta förslagen.'; SUG.rows=[]; SUG.pendingCount=0; }
   SUG.loading=false;
   if(role==='chef'&&tab==='forslag'){
     const m=document.getElementById('main'); if(m) m.innerHTML=chefSuggestView();
     const d=document.getElementById('dock'); if(d){ d.innerHTML=dockHtml(); d.style.display=d.innerHTML?'':'none'; }
+  }
+  // Refresh tab badge even when staying on Förslag / after decide.
+  if(role==='chef'){
+    const tabs=document.getElementById('tabs');
+    if(tabs){
+      const buttons=[...tabs.querySelectorAll('button')];
+      const forsk=buttons.find(b=>/Förslag/.test(b.textContent||''));
+      if(forsk){
+        const on=forsk.classList.contains('on');
+        forsk.outerHTML=`<button class="${on?'on':''}" onclick="setTab('forslag')">4. Förslag${SUG.pendingCount>0?` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>`:''}</button>`;
+      }
+    }
   }
 }
 async function decideSuggestion(id, decision){
