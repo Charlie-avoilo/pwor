@@ -976,7 +976,7 @@ export async function handleRequest(req, res) {
       if (req.method === "GET") {
         const rows = await sql(
           `select s.line_id, s.x, s.sats::float8 as sats, s.gor, s.kommentar, s.best_on, s.best_ravara, s.best_lev, s.best_forp,
-                  s.best_antal::float8 as best_antal, s.checked, s.assigned_user_id, u.email as assigned_email, u.namn as assigned_namn, s.updated_at
+                  s.best_antal::float8 as best_antal, s.checked, s.pagaar, s.assigned_user_id, u.email as assigned_email, u.namn as assigned_namn, s.updated_at
              from prep_line_state s
              left join app_user u on u.id = s.assigned_user_id
             where s.restaurant_slug=$1 and s.day = $2`, [R, day]);
@@ -985,6 +985,9 @@ export async function handleRequest(req, res) {
           const { line_id, assigned_user_id, ...rest } = r;
           lines[line_id] = {
             ...rest,
+            checked: !!rest.checked,
+            // klar (checked) wins over pågår
+            pagaar: !!rest.pagaar && !rest.checked,
             assigned_user_id: assigned_user_id == null ? null : Number(assigned_user_id),
           };
         }
@@ -993,17 +996,30 @@ export async function handleRequest(req, res) {
       if (req.method === "PUT") {
         if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
         const isKock = a.current.role === "kock";
-        if (isKock && day !== todaySE()) return send(res, 403, { error: "Kock får bara uppdatera dagens prep (bocka av/kommentar). Använd förslag för imorgon." });
+        if (isKock && day !== todaySE()) return send(res, 403, { error: "Kock får bara uppdatera dagens prep (bocka av/pågår/kommentar). Använd förslag för imorgon." });
         const body = await parseJson(req);
         const entries = Object.entries(body.lines ?? {}).slice(0, 500);
         for (const [id, s] of entries) {
           if (typeof id !== "string" || id.length > 40) continue;
-          const prevRows = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked, assigned_user_id
+          const prevRows = await sql(`select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp, best_antal::float8 as best_antal, checked, pagaar, assigned_user_id
                                      from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`, [R, day, id]);
           const prev = prevRows[0] || null;
           if (prev && prev.assigned_user_id != null) prev.assigned_user_id = Number(prev.assigned_user_id);
+          if (prev) { prev.checked = !!prev.checked; prev.pagaar = !!prev.pagaar && !prev.checked; }
+          // Normalize progress: empty / pågår / klar (checked). Klar clears pågår.
+          const normProgress = (checkedRaw, pagaarRaw, prevChecked, prevPagaar) => {
+            const hasChecked = Object.prototype.hasOwnProperty.call(s, "checked");
+            const hasPagaar = Object.prototype.hasOwnProperty.call(s, "pagaar");
+            let checked = hasChecked ? !!checkedRaw : !!prevChecked;
+            let pagaar = hasPagaar ? !!pagaarRaw : !!prevPagaar;
+            if (hasChecked && checked) pagaar = false;
+            else if (hasPagaar && pagaar) checked = false;
+            else if (checked) pagaar = false;
+            return { checked, pagaar: !!pagaar && !checked };
+          };
           let next;
           if (isKock) {
+            const prog = normProgress(s.checked, s.pagaar, prev && prev.checked, prev && prev.pagaar);
             next = {
               x: prev ? !!prev.x : false,
               sats: prev ? prev.sats : null,
@@ -1013,7 +1029,8 @@ export async function handleRequest(req, res) {
               best_lev: prev ? String(prev.best_lev || "") : "",
               best_forp: prev ? String(prev.best_forp || "") : "",
               best_antal: prev ? Number(prev.best_antal) || 0 : 0,
-              checked: !!s.checked,
+              checked: prog.checked,
+              pagaar: prog.pagaar,
               best_ravara: prev ? String(prev.best_ravara || "") : "",
               assigned_user_id: prev ? prev.assigned_user_id : null,
             };
@@ -1035,6 +1052,7 @@ export async function handleRequest(req, res) {
                 }
               }
             }
+            const prog = normProgress(s.checked, s.pagaar, prev && prev.checked, prev && prev.pagaar);
             next = {
               x: !!s.x,
               sats: s.sats == null || s.sats === "" ? null : Number(s.sats),
@@ -1044,18 +1062,19 @@ export async function handleRequest(req, res) {
               best_lev: String(s.best_lev ?? "").slice(0, 80),
               best_forp: String(s.best_forp ?? "").slice(0, 120),
               best_antal: Number(s.best_antal) || 0,
-              checked: !!s.checked,
+              checked: prog.checked,
+              pagaar: prog.pagaar,
               best_ravara: String(s.best_ravara ?? "").slice(0, 120),
               assigned_user_id: assignedUserId,
             };
           }
           await sql(
-            `insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, assigned_user_id, updated_at)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
+            `insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, pagaar, best_ravara, assigned_user_id, updated_at)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now())
              on conflict (restaurant_slug, day, line_id) do update set x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar,
                best_on=excluded.best_on, best_lev=excluded.best_lev, best_forp=excluded.best_forp, best_antal=excluded.best_antal,
-               checked=excluded.checked, best_ravara=excluded.best_ravara, assigned_user_id=excluded.assigned_user_id, updated_at=now()`,
-            [R, day, id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.best_ravara, next.assigned_user_id]);
+               checked=excluded.checked, pagaar=excluded.pagaar, best_ravara=excluded.best_ravara, assigned_user_id=excluded.assigned_user_id, updated_at=now()`,
+            [R, day, id, next.x, next.sats, next.gor, next.kommentar, next.best_on, next.best_lev, next.best_forp, next.best_antal, next.checked, next.pagaar, next.best_ravara, next.assigned_user_id]);
           const auditId = await audit(a, R, "state.upsert", `${day}:${id}`, ep, prev, next);
           // Points: only when a line becomes checked (prep avbockad). Daily rule cap elsewhere.
           if (next.checked && !(prev && prev.checked)) {
