@@ -107,8 +107,17 @@ main.xwide{max-width:1500px}
 .pl.sh .nm{font-weight:800}
 .pl.z{background:#f1efea}
 .pl.done .nm{text-decoration:line-through;color:#777}
+.pl.pagaar .nm{color:#92400e}
 .pl.auto .nm{color:#777}
 .pl.auto input[type=checkbox]{opacity:.55}
+.pst{border:1px solid #888;background:#fff;color:#555;font:inherit;font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;min-height:26px;flex:none;cursor:pointer;line-height:1.1}
+.pst.on{border-color:#b45309;background:#fff8e6;color:#92400e}
+.pst.klar.on{border-color:#15803d;background:#dcfce7;color:#15803d}
+.stl.pagaar{color:#b45309;font-weight:700}
+.stl.klar{color:#15803d;font-weight:700}
+.statctl{display:inline-flex;align-items:center;gap:4px;flex:none}
+.todorow.pagaar .todot b{color:#92400e}
+.todopst{margin-left:4px}
 .nmwrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .nm{overflow-wrap:anywhere}
 .nm.tap{cursor:pointer;text-decoration:underline dotted #777;text-underline-offset:3px}
@@ -276,9 +285,10 @@ main{padding-bottom:96px}
 .card.todo h3{margin:0 0 8px;font-size:17px;border-bottom:2px solid #15803d;padding-bottom:4px}
 .todorow{padding:8px 0;border-top:1px solid var(--line)}
 .todorow:first-of-type{border-top:0}
-.todol{display:flex;gap:12px;align-items:center;cursor:pointer}
+.todol{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .todol input{width:30px;height:30px;flex:none}
-.todot{display:flex;flex-direction:column;font-size:17px;line-height:1.25}
+.todot{display:flex;flex-direction:column;font-size:17px;line-height:1.25;flex:1;min-width:0}
+.todopst{flex:none;margin-left:auto}
 .todoq{font-size:15px;color:#b91c1c;font-weight:700}
 .todorow.done .todot{text-decoration:line-through;color:#777}
 .todorow.done .todoq{color:#777}
@@ -605,12 +615,19 @@ function tomorrowKey(){ return addYmdKey(ymdSE(),1); }
 function labelForKey(k){ return new Date(k+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long'}); }
 function dateLabel(){ return labelForKey(dayKey()); }
 function tkey(base){ return base+'_'+(AUTH.restaurant||'quan'); }
+function lineProgress(p){
+  if(checked[p.id]) return 'klar';
+  if(p&&p.pagaar) return 'pagaar';
+  return '';
+}
 function lineState(p){
   const b=p.bestall||p._b||{};
-  return {x:!!p.x,sats:p.sats>0?p.sats:null,gor:p.gor||'',kommentar:p.kommentar||'',best_on:!!p.bestall,best_ravara:b.ravara||p.namn,best_lev:b.lev||'',best_forp:b.forp||'',best_antal:b.antal||0,checked:!!checked[p.id],assigned_user_id:p.assigned_user_id||null,assigned_email:p.assigned_email||'',assigned_namn:p.assigned_namn||''};
+  const klar=!!checked[p.id];
+  return {x:!!p.x,sats:p.sats>0?p.sats:null,gor:p.gor||'',kommentar:p.kommentar||'',best_on:!!p.bestall,best_ravara:b.ravara||p.namn,best_lev:b.lev||'',best_forp:b.forp||'',best_antal:b.antal||0,checked:klar,pagaar:!!p.pagaar&&!klar,assigned_user_id:p.assigned_user_id||null,assigned_email:p.assigned_email||'',assigned_namn:p.assigned_namn||''};
 }
 function applyLine(p,s){
   p.x=!!s.x; p.sats=s.sats>0?Number(s.sats):null; p.gor=s.gor||''; p.kommentar=s.kommentar||''; checked[p.id]=!!s.checked;
+  p.pagaar=!!s.pagaar&&!checked[p.id];
   p.assigned_user_id=s.assigned_user_id!=null&&s.assigned_user_id!==''?Number(s.assigned_user_id):null;
   p.assigned_email=s.assigned_email||''; p.assigned_namn=s.assigned_namn||'';
   const defOn=!!p.bestall, base=p.bestall||p._b||{ravara:p.namn};
@@ -623,7 +640,7 @@ function allStates(){ const m={}; prep.forEach(p=>{m[p.id]=lineState(p);}); retu
 function dirtyMap(cur){
   const dirty={}; cur=cur||allStates();
   for(const id in cur){
-    if(JSON.stringify(cur[id])!==P.snap[id]) dirty[id]=AUTH.role==='kock'?{checked:!!cur[id].checked,kommentar:cur[id].kommentar||''}:cur[id];
+    if(JSON.stringify(cur[id])!==P.snap[id]) dirty[id]=AUTH.role==='kock'?{checked:!!cur[id].checked,pagaar:!!cur[id].pagaar,kommentar:cur[id].kommentar||''}:cur[id];
   }
   return dirty;
 }
@@ -632,7 +649,7 @@ function setOfflineUi(){
   const el=document.getElementById('offbanner'); if(!el) return;
   if(P.offline){
     el.className='noprint on';
-    el.innerHTML='<b>Ingen nätanslutning.</b> Du kan fortsätta bocka av prep (Lucka/Grill/Fritös/Lunch). Ändringarna sparas på enheten och skickas när nätet är tillbaka.';
+    el.innerHTML='<b>Ingen nätanslutning.</b> Du kan fortsätta sätta pågår/klar på prep (Lucka/Grill/Fritös/Lunch). Ändringarna sparas på enheten och skickas när nätet är tillbaka.';
   } else { el.className='noprint'; el.textContent=''; }
 }
 function setConflictUi(){
@@ -1086,8 +1103,10 @@ function dockHtml(){
   if(role==='kock'){
     const todo=cookFull?prep.filter(p=>p.x):cookTodoRows().map(([p])=>p);
     const done=todo.filter(p=>checked[p.id]).length;
+    const going=todo.filter(p=>!checked[p.id]&&p.pagaar).length;
     const label=cookFilter==='mina'&&!cookFull?'mina':'';
-    return todo.length?`<div class="dockin"><div class="docktx"><b>${done} av ${todo.length} klara${label?' (mina)':''}</b><span>${done===todo.length?'Allt är gjort':'bocka av när du är klar'}</span></div></div>`:'';
+    const mid=going?`${going} pågår · `:'';
+    return todo.length?`<div class="dockin"><div class="docktx"><b>${done} av ${todo.length} klara${label?' (mina)':''}</b><span>${done===todo.length?'Allt är gjort':mid+'sätt pågår eller klar'}</span></div></div>`:'';
   }
   return '';
 }
@@ -1102,20 +1121,39 @@ function sugLines(){
     return p;
   });
 }
+function progressCtlHtml(p,i){
+  if(!p.x) return '';
+  const st=lineProgress(p);
+  const pid=jsq(p.id);
+  return `<span class="statctl" role="group" aria-label="Status ${esc(p.namn)}">
+    <button type="button" class="pst ${st==='pagaar'?'on':''}" onclick="setProgress('${pid}','pagaar')" aria-pressed="${st==='pagaar'?'true':'false'}">Pågår</button>
+    <button type="button" class="pst klar ${st==='klar'?'on':''}" onclick="setProgress('${pid}','klar')" aria-pressed="${st==='klar'?'true':'false'}">Klar</button>
+  </span>`;
+}
+function progressLabelHtml(p){
+  const st=lineProgress(p);
+  if(st==='pagaar') return `<span class="stl pagaar">pågår</span>`;
+  if(st==='klar') return `<span class="stl klar">klar</span>`;
+  return '';
+}
 function lineHtml(p,i,mode,z){
   const forslag=mode==='forslag', chef=mode==='chef'||forslag, link = p.typ==='recept' && DATA.recipes[p.recept];
   const pid=jsq(p.id);
+  const st=lineProgress(p);
   let sub='';
   if(chef&&p.x&&!forslag){
     if(p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
     else if(p.typ==='recept'&&p._pre) sub+=`<span class="stl">Förifyllt från Admin</span>`;
   }
   if(forslag&&p.x&&p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
+  if(!forslag&&p.x) sub+=progressLabelHtml(p);
   if(!chef&&p.x) sub+=assigneeLabel(p);
   if(!chef&&p.bestall&&p.x&&(p.bestall.antal||p.bestall.forp)) sub+=`<span class="stl ord">Beställs${p.bestall.antal?' '+fmt(p.bestall.antal)+' förp':''}${p.bestall.forp?' · '+esc(p.bestall.forp):''}</span>`;
   const asgn=(!forslag&&mode==='chef')?assignSelectHtml(p,i):'';
   const nm = `<div class="nmwrap"><span class="nm ${link?'tap':''}" ${link?`onclick="openCard('${jsq(p.recept)}')" title="Visa receptkort"`:''}>${esc(p.namn)}</span>${sub}${asgn}</div>`;
-  const cb = (!chef&&p.x) ? `<input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${pid}',this.checked)" aria-label="Klar: ${esc(p.namn)}">` : '';
+  // Status controls: kock always; chef on day list (not förslag). Same permission as checkoff — any X-row.
+  const canStatus=!forslag&&p.x&&(mode==='kock'||mode==='chef'||(!chef&&mode!=='forslag'));
+  const cb = canStatus ? progressCtlHtml(p,i) : '';
   let gor;
   if(chef){
     const xb=`<button class="xb ${p.x?'on':''}" onclick="${forslag?`sugToggleX('${pid}')`:`toggleX(${i})`}" aria-label="Göra ny: ${esc(p.namn)}" aria-pressed="${!!p.x}">X</button>`;
@@ -1131,7 +1169,8 @@ function lineHtml(p,i,mode,z){
   }
   const hc=!!(p.kommentar);
   const komOn=forslag?`sugSet('${pid}',{kommentar:this.value},false)`:`setField(${i},'kommentar',this.value)`;
-  return `<div class="pl ln ${z?'z':''} ${p.x?'on':''} ${hc?'hc':''} ${!chef&&p.x&&checked[p.id]?'done':''} ${!chef&&!p.x?'auto':''}"><div class="c1">${cb}${nm}</div><div class="gn c2">${gor}</div>
+  const rowCls=[z?'z':'',p.x?'on':'',hc?'hc':'',st==='klar'?'done':'',st==='pagaar'?'pagaar':'',!chef&&!p.x?'auto':''].filter(Boolean).join(' ');
+  return `<div class="pl ln ${rowCls}"><div class="c1">${cb}${nm}</div><div class="gn c2">${gor}</div>
     <div class="c3"><input type="text" list="sugg" value="${esc(p.kommentar||'')}" placeholder="${(chef&&p.x)||(!chef&&p.x)?'kommentar':''}" oninput="${komOn}" aria-label="Kommentar ${esc(p.namn)}"></div></div>`;
 }
 function colHtml(sida,kol,mode){
@@ -1273,7 +1312,7 @@ async function deleteTypdag(){
   }catch(e){ TPL.err='Kunde inte ta bort mallen just nu.'; render(); }
 }
 function chefList(){
-  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
+  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span><b class="k">Pågår</b>/<b class="k">Klar</b> syns för hela brigaden</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
   ${typdagCard()}
   ${paperSheet('chef')}
   <div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button><button class="btn sec" onclick="resetAll()">Nollställ dagens lista</button></div>`;
@@ -2159,14 +2198,15 @@ function cookView(){
   const todoPairs=cookTodoRows();
   const todo=todoPairs.map(([p])=>p);
   const done=todo.filter(p=>checked[p.id]).length;
+  const going=todo.filter(p=>!checked[p.id]&&p.pagaar).length;
   const pct=todo.length?Math.round(done/todo.length*100):100;
   const mineN=allTodo.filter(p=>cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId()).length;
-  const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}</span></div>
+  const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}${going?` · ${going} pågår`:''}</span></div>
     <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
     <div class="pgtabs noprint" style="margin-top:10px"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>
     ${cookFull?'':`<div class="pgtabs noprint" style="margin-top:6px"><button class="${cookFilter==='alla'?'on':''}" onclick="setCookFilter('alla')">Alla</button><button class="${cookFilter==='mina'?'on':''}" onclick="setCookFilter('mina')">Mina${mineN?` <span class="pgn">${mineN}</span>`:''}</button></div>
-    <p class="hint noprint" style="margin:6px 2px 0">Tilldelning är valfri — du kan bocka av utan att vara tilldelad.</p>`}`;
+    <p class="hint noprint" style="margin:6px 2px 0">Status: tom · pågår · klar. Tilldelning är valfri — du kan sätta status utan att vara tilldelad.</p>`}`;
   if(cookFull) return head+paperSheet('kock')+`<div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button></div>`;
   if(!allTodo.length) return head+`<div class="card empty"><b>Inget att göra ännu.</b><br>Kökschefen har inte kryssat något för den här dagen.</div>`;
   if(cookFilter==='mina'&&!todo.length) return head+`<div class="card empty"><b>Inga tilldelade poster.</b><br>Byt till Alla eller be kökschefen tilldela dig en rad.</div>`;
@@ -2179,7 +2219,9 @@ function cookView(){
       const q=[p.typ==='recept'&&p.sats?fmt(p.sats)+' sats':'',p.gor?esc(p.gor):'',p.bestall&&p.bestall.antal?fmt(p.bestall.antal)+' förp':''].filter(Boolean).join(' · ');
       const who=p.assigned_namn||p.assigned_email;
       const mine=cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId();
-      return `<div class="todorow ${checked[p.id]?'done':''}"><label class="todol"><input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${jsq(p.id)}',this.checked)" aria-label="Klar: ${esc(p.namn)}"><span class="todot"><b>${esc(p.namn)}</b>${who?`<span class="todowho">${mine?'Din uppgift':esc(who)}</span>`:''}${q?`<span class="todoq">${q}</span>`:''}</span></label>
+      const st=lineProgress(p);
+      return `<div class="todorow ${st==='klar'?'done':''} ${st==='pagaar'?'pagaar':''}"><div class="todol"><span class="todot"><b>${esc(p.namn)}</b>${who?`<span class="todowho">${mine?'Din uppgift':esc(who)}</span>`:''}${q?`<span class="todoq">${q}</span>`:''}</span>
+        <span class="todopst">${progressCtlHtml(p,i)}</span></div>
         ${link?`<button class="linkbtn" onclick="openCard('${jsq(p.recept)}')">Receptkort</button>`:''}
         <input type="text" class="todoc" list="sugg" value="${esc(p.kommentar||'')}" placeholder="Kommentar" oninput="setField(${i},'kommentar',this.value)" aria-label="Kommentar ${esc(p.namn)}"></div>`;
     }).join('')}</section>`;
@@ -2187,7 +2229,23 @@ function cookView(){
   return head+`<datalist id="sugg">${SUGG.map(x=>`<option value="${x}">`).join('')}</datalist><div class="todogrid">${cards}</div>`;
 }
 
-function toggle(name,v){ checked[name]=v; save(); render(); }
+function toggle(name,v){
+  checked[name]=!!v;
+  const p=prep.find(x=>x.id===name);
+  if(p&&v) p.pagaar=false;
+  save(); render();
+}
+/** Set prep progress: '' | 'pagaar' | 'klar'. Toggle off if same status pressed again. */
+function setProgress(name,status){
+  const p=prep.find(x=>x.id===name);
+  if(!p||!p.x) return;
+  const cur=lineProgress(p);
+  const next=cur===status?'':status;
+  if(next==='klar'){ checked[name]=true; p.pagaar=false; }
+  else if(next==='pagaar'){ checked[name]=false; p.pagaar=true; }
+  else { checked[name]=false; p.pagaar=false; }
+  save(); render();
+}
 
 const SUG={day:null, rows:[], draft:{}, msg:'', loading:false, err:'', pendingCount:0, pendingPoll:false};
 async function pollPendingSuggestions(force){

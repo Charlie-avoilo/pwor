@@ -86,6 +86,15 @@ const snap = {
   ok("same change both sides no conflict", r.conflictIds.length === 0 && r.merged.p1.checked === true);
 }
 
+// Offline pågår kept (POWR-22 + POWR-32 queue)
+{
+  const local = { p1: { checked: false, pagaar: true, kommentar: "" } };
+  const remote = { p1: { checked: false, pagaar: false, kommentar: "" } };
+  const sn = { p1: JSON.stringify({ checked: false, pagaar: false, kommentar: "" }) };
+  const r = mergePrepRemote(local, remote, sn);
+  ok("offline pagaar kept", r.merged.p1.pagaar === true && r.conflictIds.length === 0);
+}
+
 if (bad) {
   console.error(bad + " failed");
   process.exit(1);
