@@ -702,6 +702,7 @@ function sugLines(){
 }
 function lineHtml(p,i,mode,z){
   const forslag=mode==='forslag', chef=mode==='chef'||forslag, link = p.typ==='recept' && DATA.recipes[p.recept];
+  const pid=jsq(p.id);
   let sub='';
   if(chef&&p.x&&!forslag){
     if(p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
@@ -710,13 +711,13 @@ function lineHtml(p,i,mode,z){
   if(forslag&&p.x&&p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
   if(!chef&&p.bestall&&p.x&&(p.bestall.antal||p.bestall.forp)) sub+=`<span class="stl ord">Beställs${p.bestall.antal?' '+fmt(p.bestall.antal)+' förp':''}${p.bestall.forp?' · '+esc(p.bestall.forp):''}</span>`;
   const nm = `<div class="nmwrap"><span class="nm ${link?'tap':''}" ${link?`onclick="openCard('${jsq(p.recept)}')" title="Visa receptkort"`:''}>${esc(p.namn)}</span>${sub}</div>`;
-  const cb = (!chef&&p.x) ? `<input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${p.id}',this.checked)" aria-label="Klar: ${esc(p.namn)}">` : '';
+  const cb = (!chef&&p.x) ? `<input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${pid}',this.checked)" aria-label="Klar: ${esc(p.namn)}">` : '';
   let gor;
   if(chef){
-    const xb=`<button class="xb ${p.x?'on':''}" onclick="${forslag?`sugToggleX('${p.id}')`:`toggleX(${i})`}" aria-label="Göra ny: ${esc(p.namn)}" aria-pressed="${!!p.x}">X</button>`;
+    const xb=`<button class="xb ${p.x?'on':''}" onclick="${forslag?`sugToggleX('${pid}')`:`toggleX(${i})`}" aria-label="Göra ny: ${esc(p.namn)}" aria-pressed="${!!p.x}">X</button>`;
     let main;
-    if(p.typ==='recept') main=`<input type="number" inputmode="decimal" step="0.5" min="0" class="${p._pre?'pre':''}" value="${p.sats?p.sats:''}" placeholder="" onchange="${forslag?`sugUpdQty('${p.id}',this.value)`:`updQty(${i},this.value)`}" aria-label="Satser ${esc(p.namn)}"><small>sats</small>`;
-    else main=`<input type="text" value="${esc(p.gor||'')}" placeholder="${p.x?'antal / not':''}" oninput="${forslag?`sugSet('${p.id}',{gor:this.value},false)`:`setField(${i},'gor',this.value)`}" aria-label="Göra ny ${esc(p.namn)}">`;
+    if(p.typ==='recept') main=`<input type="number" inputmode="decimal" step="0.5" min="0" class="${p._pre?'pre':''}" value="${p.sats?p.sats:''}" placeholder="" onchange="${forslag?`sugUpdQty('${pid}',this.value)`:`updQty(${i},this.value)`}" aria-label="Satser ${esc(p.namn)}"><small>sats</small>`;
+    else main=`<input type="text" value="${esc(p.gor||'')}" placeholder="${p.x?'antal / not':''}" oninput="${forslag?`sugSet('${pid}',{gor:this.value},false)`:`setField(${i},'gor',this.value)`}" aria-label="Göra ny ${esc(p.namn)}">`;
     gor=`<div class="gl1">${xb}${main}</div>`;
   } else {
     const m=`<span class="xs-mark ${p.x?'on':''}">${p.x?'X':''}</span>`;
@@ -725,7 +726,7 @@ function lineHtml(p,i,mode,z){
     gor=`<div class="gl1">${m}<span>${v}</span></div>`;
   }
   const hc=!!(p.kommentar);
-  const komOn=forslag?`sugSet('${p.id}',{kommentar:this.value},false)`:`setField(${i},'kommentar',this.value)`;
+  const komOn=forslag?`sugSet('${pid}',{kommentar:this.value},false)`:`setField(${i},'kommentar',this.value)`;
   return `<div class="pl ln ${z?'z':''} ${p.x?'on':''} ${hc?'hc':''} ${!chef&&p.x&&checked[p.id]?'done':''} ${!chef&&!p.x?'auto':''}"><div class="c1">${cb}${nm}</div><div class="gn c2">${gor}</div>
     <div class="c3"><input type="text" list="sugg" value="${esc(p.kommentar||'')}" placeholder="${(chef&&p.x)||(!chef&&p.x)?'kommentar':''}" oninput="${komOn}" aria-label="Kommentar ${esc(p.namn)}"></div></div>`;
 }
@@ -1232,7 +1233,7 @@ function cookView(){
     return `<section class="card todo"><h3>${esc(s.namn)} <span class="chip" style="font-size:12px;vertical-align:middle">${esc(pgName(s.sida))}</span></h3>${rows.map(([p,i])=>{
       const link=p.typ==='recept'&&DATA.recipes[p.recept];
       const q=[p.typ==='recept'&&p.sats?fmt(p.sats)+' sats':'',p.gor?esc(p.gor):'',p.bestall&&p.bestall.antal?fmt(p.bestall.antal)+' förp':''].filter(Boolean).join(' · ');
-      return `<div class="todorow ${checked[p.id]?'done':''}"><label class="todol"><input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${p.id}',this.checked)" aria-label="Klar: ${esc(p.namn)}"><span class="todot"><b>${esc(p.namn)}</b>${q?`<span class="todoq">${q}</span>`:''}</span></label>
+      return `<div class="todorow ${checked[p.id]?'done':''}"><label class="todol"><input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${jsq(p.id)}',this.checked)" aria-label="Klar: ${esc(p.namn)}"><span class="todot"><b>${esc(p.namn)}</b>${q?`<span class="todoq">${q}</span>`:''}</span></label>
         ${link?`<button class="linkbtn" onclick="openCard('${jsq(p.recept)}')">Receptkort</button>`:''}
         <input type="text" class="todoc" list="sugg" value="${esc(p.kommentar||'')}" placeholder="Kommentar" oninput="setField(${i},'kommentar',this.value)" aria-label="Kommentar ${esc(p.namn)}"></div>`;
     }).join('')}</section>`;

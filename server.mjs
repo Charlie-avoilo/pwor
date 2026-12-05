@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
-import { sql, dbBackend, getDatabaseUrl, getDeclaredDatabase } from "./db.mjs";
+import { sql, dbBackend } from "./db.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = join(ROOT, "public", "index.html");
@@ -23,7 +23,23 @@ const envOrNull = (name) => {
 };
 
 const send = (res, code, body, type = "application/json; charset=utf-8") => {
-  res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
+  const headers = {
+    "content-type": type,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  };
+  // SPA uses inline script/style in one HTML file; keep those, still lock framing and base URI.
+  if (String(type).includes("text/html")) {
+    headers["content-security-policy"] =
+      "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; " +
+      "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
+  } else {
+    headers["content-security-policy"] = "default-src 'none'; frame-ancestors 'none'";
+  }
+  res.writeHead(code, headers);
   res.end(typeof body === "string" ? body : JSON.stringify(body));
 };
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
@@ -334,34 +350,19 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await readFile(INDEX_HTML, "utf8"), "text/html; charset=utf-8");
     }
     if (url.pathname === "/api/health" && req.method === "GET") {
-      // Probe DB lightly so hosting issues show up without requiring login.
-      // Never include connection strings or secret values — only booleans.
-      const declared = await getDeclaredDatabase();
-      const databaseUrlSet = getDatabaseUrl() !== "";
-      const seedSecrets = {
-        adminPassword: !!envOrNull("POWR_ADMIN_PASSWORD"),
-        chefPassword: !!envOrNull("POWR_CHEF_PASSWORD"),
-        kockPassword: !!envOrNull("POWR_KOCK_PASSWORD"),
-        adminPin: !!envOrNull("POWR_ADMIN_PIN"),
-      };
-      let db = dbBackend();
-      let migrate = "skipped";
-      let seedUsers = null;
+      // Minimal public probe: backend kind + whether Postgres answers. No seed/secret details.
+      const db = dbBackend();
+      let migrate = db === "postgres" ? "unknown" : "pglite";
       try {
         if (db === "postgres") {
           await sql("select 1 as ok");
           migrate = "ok";
-        } else {
-          migrate = "pglite";
         }
-        await ensureSeeded();
-        const n = await sql("select count(*)::int as n from app_user");
-        seedUsers = n[0]?.n ?? 0;
       } catch (e) {
         console.error("health db probe failed:", e?.message || e);
-        return send(res, 500, { ok: false, db, declared, databaseUrlSet, seedSecrets, migrate: "error", error: "serverfel" });
+        return send(res, 500, { ok: false, db, migrate: "error" });
       }
-      return send(res, 200, { ok: true, db, declared, databaseUrlSet, seedSecrets, seedUsers, migrate });
+      return send(res, 200, { ok: true, db, migrate });
     }
 
     const a = await needAuth(req, res);
