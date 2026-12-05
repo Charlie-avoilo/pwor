@@ -142,6 +142,12 @@ body.loading main{opacity:.45;pointer-events:none}
 .calcrow.kolla td{background:var(--warnbg)}
 .chip.ok{background:#dcfce7;color:var(--ok)}
 .okn{color:var(--ok)}
+.orderexport{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.orderexport .btn{width:auto;flex:1 1 140px;min-height:44px;padding:10px 14px;font-size:15px}
+@media(min-width:720px){.orderexport .btn{flex:0 1 auto}}
+.orderprint{display:none}
+.screenqty{display:inline}
+.printqty{display:none}
 .linkbtn{display:inline-block;margin:4px 0 0 0;background:none;border:0;color:var(--blue);font-size:12px;text-decoration:underline;cursor:pointer;padding:2px 0;min-height:28px}
 .stkrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 0;border-top:1px solid var(--line)}
 .stkname{flex:1 1 180px;min-width:150px}
@@ -155,7 +161,23 @@ tr.subh.kl td{background:#fff1cc;color:#92400e}
 tr.kr td{background:#fffaf0}
 .legend{font-size:12px;color:#555;margin:6px 2px 4px}
 @media(max-width:520px){main.wide{padding:10px 6px 90px}.paper{padding:5px 4px 2px}.pl{grid-template-columns:minmax(0,1.1fr) 108px minmax(0,1fr)}.pl>div{padding:3px 4px;gap:3px;font-size:14px}.pl input[type=text],.pl input[type=number]{font-size:14px}.xb,.xs-mark{width:26px;height:26px}.pl.hd{font-size:12px}}
-@media print{header,.banner,.pstat{display:none!important}main.wide{max-width:none}.paper{border:0;padding:0}.pl input{border:0!important}.pgtabs,.legend.noprint{display:none!important}.sida{display:block!important;break-after:page}#sida4{break-after:auto}.pl.sh,.pl.z{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media print{header,.banner,.pstat{display:none!important}main.wide{max-width:none}.paper{border:0;padding:0}.pl input{border:0!important}.pgtabs,.legend.noprint{display:none!important}.sida{display:block!important;break-after:page}#sida4{break-after:auto}.pl.sh,.pl.z{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body[data-tab=bestall]{background:#fff!important;color:#000!important}
+body[data-tab=bestall] .orderprint{display:block!important;margin:0 0 12px;padding-bottom:8px;border-bottom:2px solid #000}
+body[data-tab=bestall] .orderprint h1{margin:0 0 4px;font-size:20px}
+body[data-tab=bestall] .supcols{display:block!important;overflow:visible!important}
+body[data-tab=bestall] .supcol{display:block!important;flex:none!important;max-width:none!important;width:100%!important;margin:0 0 14px!important;padding:10px!important;border:1px solid #000!important;border-radius:0!important;background:#fff!important;break-inside:avoid;page-break-inside:avoid;box-shadow:none!important}
+body[data-tab=bestall] .supcol h3{color:#000!important;border-bottom:1px solid #000;padding-bottom:4px;margin:0 0 8px}
+body[data-tab=bestall] .chip{background:#fff!important;color:#000!important;border:1px solid #000!important;border-radius:0!important}
+body[data-tab=bestall] .cut{background:#fff!important;color:#000!important;border:1px solid #000;border-radius:0}
+body[data-tab=bestall] .calcrow.kolla td,body[data-tab=bestall] .card[style*="border-color"]{background:#f0f0f0!important;border-color:#000!important}
+body[data-tab=bestall] .sech td{color:#000!important;border-bottom:1px solid #000!important;text-transform:none}
+body[data-tab=bestall] td,body[data-tab=bestall] th{border-color:#666!important;color:#000!important}
+body[data-tab=bestall] .note,.hint,.meta{color:#222!important}
+body[data-tab=bestall] .screenqty{display:none!important}
+body[data-tab=bestall] .printqty{display:inline!important;font-weight:700}
+body[data-tab=bestall] .sumstrip .supchips{gap:4px}
+body[data-tab=bestall] .warnnote{color:#000!important;font-weight:700}}
 .top{flex-wrap:wrap}
 .roles button{padding-left:12px;padding-right:12px}
 .leave{color:#fff;font-weight:700;font-size:14px;text-decoration:none;border:1px solid #6b7280;border-radius:999px;padding:8px 14px;min-height:40px;display:inline-flex;align-items:center}
@@ -747,6 +769,7 @@ function render(){
   document.getElementById('foot').innerHTML=(role==='chef'&&!ADMINPAGE&&AUTH.role==='admin')?'<a href="#admin">Admin (kräver PIN)</a>':'';
   const gated=ADMINPAGE&&!admAuthed();
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
+  document.body.dataset.tab=onKonto?'konto':(ADMINPAGE?(gated?'pin':tab):tab);
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
     : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
@@ -1236,7 +1259,8 @@ function stdSummary(calc){
   return parts.length?'Mot standardbeställning (gräns '+Math.round(DATA.kalk.dev*100)+' %): '+parts.join(', '):'';
 }
 function orderText(){
-  let t='Beställningsunderlag (skickas ej av PWOR)\n';
+  const rest=AUTH.restaurant||'';
+  let t=`Beställningsunderlag — ${dateLabel()}${rest?' · '+rest:''}\n(PWOR skickar ingen order — kopiera, skriv ut eller dela och beställ själv)\n`;
   const cols=supColumns(), res=calcResult();
   if(!cols.length) return t+'\nInga rader än.\n';
   cols.forEach(([s,c])=>{
@@ -1254,9 +1278,188 @@ function orderText(){
   if(res.covered.length) t+='Täcks av lager (ingen beställning): '+res.covered.map(x=>x.name+' (lager '+x.lager+')').join(', ')+'\n';
   return t;
 }
+function orderExportName(ext){
+  const slug=(AUTH.restaurant||'pwor').replace(/[^a-z0-9_-]+/gi,'-').toLowerCase();
+  const day=(typeof dayKey==='function'?dayKey():new Date().toISOString().slice(0,10));
+  return `pwor-bestallning-${slug}-${day}.${ext}`;
+}
+function orderCsv(){
+  const cols=supColumns(), rows=[['Leverantör','Typ','Produkt','Antal','Enhet','Förpackning','Kommentar','Flagga']];
+  cols.forEach(([s,c])=>{
+    c.calc.filter(l=>!l.kolla).forEach(l=>{
+      rows.push([s,'Beräknat',l.name,l.antal,l.enhet,l.forp||l.enhet,'',l.std&&l.std.txt?l.std.txt:'']);
+    });
+    c.man.forEach(([p])=>{
+      const b=p.bestall||{};
+      rows.push([s,'Egen',b.ravara||p.namn,b.antal||'', 'förp', b.forp||'', p.kommentar||'','']);
+    });
+    c.calc.filter(l=>l.kolla).forEach(l=>{
+      rows.push([s,'Kolla lager först',l.name,l.antal,l.enhet,l.forp||l.enhet,'',`Behov ${l.cov} % av beställd mängd`]);
+    });
+  });
+  return '\uFEFF'+rows.map(r=>r.map(audCsvCell).join(',')).join('\r\n');
+}
+function pdfLatin1Bytes(str){
+  const s=String(str), out=new Uint8Array(s.length);
+  for(let i=0;i<s.length;i++){
+    let c=s.charCodeAt(i);
+    if(c===0x20AC) c=0x80;
+    else if(c>255) c=0x3F;
+    out[i]=c;
+  }
+  return out;
+}
+function pdfEscapeBytes(str){
+  const raw=[];
+  for(const ch of String(str)){
+    const c=ch.codePointAt(0);
+    if(c===92){ raw.push(92,92); continue; } // \\
+    if(c===40){ raw.push(92,40); continue; } // \(
+    if(c===41){ raw.push(92,41); continue; } // \)
+    if(c===0x20AC){ raw.push(0x80); continue; }
+    if(c<128||(c>=160&&c<=255)) raw.push(c);
+    else raw.push(0x3F);
+  }
+  return Uint8Array.from(raw);
+}
+function pdfConcat(chunks){
+  const total=chunks.reduce((n,c)=>n+c.length,0);
+  const out=new Uint8Array(total);
+  let off=0;
+  chunks.forEach(c=>{ out.set(c,off); off+=c.length; });
+  return out;
+}
+function buildOrderPdfBytes(text){
+  const lines=String(text||'').replace(/\r\n/g,'\n').replace(/\r/g,'\n').split('\n');
+  const pageW=595, pageH=842, margin=48, lineH=13, fontSize=10;
+  const startY=pageH-margin;
+  const maxChars=92;
+  const wrapped=[];
+  lines.forEach(line=>{
+    const s=line||' ';
+    if(s.length<=maxChars){ wrapped.push(s); return; }
+    let rest=s;
+    while(rest.length>maxChars){
+      let cut=rest.lastIndexOf(' ',maxChars);
+      if(cut<40) cut=maxChars;
+      wrapped.push(rest.slice(0,cut));
+      rest=rest.slice(cut).replace(/^\s+/,'');
+    }
+    if(rest) wrapped.push(rest);
+  });
+  const linesPerPage=Math.max(1, Math.floor((startY-margin)/lineH));
+  const pages=[];
+  for(let i=0;i<wrapped.length;i+=linesPerPage) pages.push(wrapped.slice(i,i+linesPerPage));
+  if(!pages.length) pages.push(['']);
+  const bodyChunks=pages.map(pg=>{
+    const parts=[pdfLatin1Bytes('BT\n/F1 '+fontSize+' Tf\n')];
+    pg.forEach((ln,idx)=>{
+      parts.push(pdfLatin1Bytes(idx===0?(margin+' '+startY+' Td\n'):('0 -'+lineH+' Td\n')));
+      parts.push(pdfLatin1Bytes('('));
+      parts.push(pdfEscapeBytes(ln));
+      parts.push(pdfLatin1Bytes(') Tj\n'));
+    });
+    parts.push(pdfLatin1Bytes('ET'));
+    return pdfConcat(parts);
+  });
+  const objs=[];
+  const pageIds=[], contentIds=[];
+  let nextId=3;
+  bodyChunks.forEach(()=>{ pageIds.push(nextId++); contentIds.push(nextId++); });
+  const fontId=nextId++;
+  const kids=pageIds.map(id=>id+' 0 R').join(' ');
+  objs[1]=pdfLatin1Bytes('<< /Type /Catalog /Pages 2 0 R >>');
+  objs[2]=pdfLatin1Bytes('<< /Type /Pages /Kids ['+kids+'] /Count '+pageIds.length+' >>');
+  pageIds.forEach((pid,i)=>{
+    const cid=contentIds[i];
+    objs[pid]=pdfLatin1Bytes('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageW+' '+pageH+'] /Contents '+cid+' 0 R /Resources << /Font << /F1 '+fontId+' 0 R >> >> >>');
+    objs[cid]={stream:bodyChunks[i]};
+  });
+  objs[fontId]=pdfLatin1Bytes('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const parts=[pdfLatin1Bytes('%PDF-1.4\n')];
+  const offsets=[0];
+  const add=(u)=>parts.push(u);
+  for(let id=1;id<objs.length;id++){
+    offsets[id]=parts.reduce((n,p)=>n+p.length,0);
+    const o=objs[id];
+    if(o&&o.stream){
+      add(pdfLatin1Bytes(id+' 0 obj\n<< /Length '+o.stream.length+' >>\nstream\n'));
+      add(o.stream);
+      add(pdfLatin1Bytes('\nendstream\nendobj\n'));
+    } else {
+      add(pdfLatin1Bytes(id+' 0 obj\n'));
+      add(o);
+      add(pdfLatin1Bytes('\nendobj\n'));
+    }
+  }
+  const xrefAt=parts.reduce((n,p)=>n+p.length,0);
+  add(pdfLatin1Bytes('xref\n0 '+objs.length+'\n'));
+  add(pdfLatin1Bytes('0000000000 65535 f \n'));
+  for(let id=1;id<objs.length;id++) add(pdfLatin1Bytes(String(offsets[id]).padStart(10,'0')+' 00000 n \n'));
+  add(pdfLatin1Bytes('trailer\n<< /Size '+objs.length+' /Root 1 0 R >>\nstartxref\n'+xrefAt+'\n%%EOF'));
+  return pdfConcat(parts);
+}
+function orderToast(msg){
+  const toast=document.getElementById('toast');
+  if(toast) toast.textContent=msg||'';
+}
+async function copyOrderText(){
+  const t=orderText();
+  try{
+    await navigator.clipboard.writeText(t);
+    orderToast('Text kopierad. Klistra in i mejl eller chatt. PWOR skickar ingen order.');
+  }catch(e){
+    orderToast('Kunde inte kopiera automatiskt — markera och kopiera listan manuellt.');
+  }
+}
+async function shareOrder(){
+  const t=orderText();
+  if(navigator.share){
+    try{
+      await navigator.share({title:'PWOR beställningsunderlag',text:t});
+      orderToast('Delat som text. PWOR skickar ingen order till leverantör.');
+      return;
+    }catch(e){
+      if(e&&e.name==='AbortError'){ orderToast('Delning avbruten.'); return; }
+    }
+  }
+  await copyOrderText();
+}
+function exportOrderCsv(){
+  const csv=orderCsv();
+  const name=orderExportName('csv');
+  audDownload(name, csv, 'text/csv;charset=utf-8');
+  orderToast('CSV sparad ('+name+'). Öppna eller dela filen — PWOR skickar ingen order.');
+}
+async function exportOrderPdf(){
+  const bytes=buildOrderPdfBytes(orderText());
+  const name=orderExportName('pdf');
+  const blob=new Blob([bytes],{type:'application/pdf'});
+  try{
+    const file=new File([blob],name,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:'PWOR beställningsunderlag',text:'Beställningsunderlag (skickas ej av PWOR)'});
+      orderToast('PDF delad. PWOR skickar ingen order till leverantör.');
+      return;
+    }
+  }catch(e){
+    if(e&&e.name==='AbortError'){ orderToast('Delning avbruten.'); return; }
+  }
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=name; a.rel='noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  orderToast('PDF sparad ('+name+'). På telefon: öppna filen och dela vid behov.');
+}
+function printOrder(){
+  orderToast('Utskriftsvy per leverantör (svartvitt). Välj skrivare eller Spara som PDF — PWOR skickar ingen order.');
+  setTimeout(()=>window.print(),50);
+}
 function orderRow(p,i,dup){
+  const antal=p.bestall.antal||'';
   return `<tr><td><b class="pn">${esc(p.bestall.ravara)}</b><span class="note">${esc(p.bestall.forp||'förpackning ej angiven')} · ${esc(p.sektion||'')}${dup?' · finns också som beräknad rad':''}</span>${p.kommentar?`<span class="note">Kommentar: ${esc(p.kommentar)}</span>`:''}</td>
-    <td class="r"><input type="number" min="0" step="1" value="${p.bestall.antal||''}" placeholder="antal" style="width:62px;min-height:36px;padding:2px 4px" onchange="updPack(${i},this.value)" aria-label="Antal förpackningar ${esc(p.bestall.ravara)}"> ×</td></tr>`;
+    <td class="r"><span class="screenqty"><input type="number" min="0" step="1" value="${antal}" placeholder="antal" style="width:62px;min-height:36px;padding:2px 4px" onchange="updPack(${i},this.value)" aria-label="Antal förpackningar ${esc(p.bestall.ravara)}"> ×</span><span class="printqty">${antal!==''?esc(String(antal))+' ×':'antal ej angivet'}</span></td></tr>`;
 }
 function stdChip(l){
   const s=l.std.status;
@@ -1309,8 +1512,16 @@ function orderView(){
   const noteHtml = noteItems.length ? `<details class="card" open style="border-color:#f3d98a"><summary><b>Att kolla innan du beställer (${noteItems.length})</b></summary><div style="margin-top:8px;display:grid;gap:6px">${noteItems.join('')}</div></details>` : '';
   return `<div class="sumstrip"><div><h2 style="margin:0">Beställningsunderlag</h2><span class="hint">för ${esc(dateLabel())}</span></div>
     <div class="supchips"><span class="chip">${nc} beräknade</span><span class="chip">${nm} egna</span>${nk?`<span class="chip warn">${nk} kolla lager först</span>`:''}${nd?`<span class="chip more">${nd} avviker från standard</span>`:''}</div></div>
-  <div class="actions noprint" style="margin:0 0 10px"><button class="btn" onclick="shareOrder()">Dela / kopiera</button><button class="btn sec" onclick="window.print()">Skriv ut</button><button class="btn sec" onclick="setTab('lista')">Tillbaka till preplistan</button></div>
-  <div id="toast" class="hint noprint" style="min-height:18px"></div>
+  <div class="orderprint" aria-hidden="true"><h1>PWOR · Beställningsunderlag</h1><div>${esc(dateLabel())}${AUTH.restaurant?' · '+esc(AUTH.restaurant):''}</div><div>PWOR skickar ingen order — ring, mejla eller lägg i portal själv.</div></div>
+  <div class="actions noprint orderexport">
+    <button type="button" class="btn" onclick="copyOrderText()">Kopiera text</button>
+    <button type="button" class="btn sec" onclick="shareOrder()">Dela text</button>
+    <button type="button" class="btn sec" onclick="exportOrderCsv()">Exportera CSV</button>
+    <button type="button" class="btn sec" onclick="exportOrderPdf()">Spara / dela PDF</button>
+    <button type="button" class="btn sec" onclick="printOrder()">Skriv ut</button>
+    <button type="button" class="btn sec" onclick="setTab('lista')">Tillbaka till preplistan</button>
+  </div>
+  <div id="toast" class="hint noprint" style="min-height:18px" role="status">PWOR skickar ingen order. Kopiera, CSV, PDF eller utskrift — beställ själv i portal, mejl eller telefon.</div>
   <div class="legend2 noprint"><span class="chip warn">Kolla lager först</span> behovet är under ${Math.round(DATA.kalk.thresh*100)} % av förpackningen, titta på hyllan innan du beställer. <span class="chip ok">Nära standard</span><span class="chip more">Mer än standard</span><span class="chip warn">Mindre än standard</span> jämför med Standardbeställning (gräns ${Math.round(DATA.kalk.dev*100)} %).</div>
   ${noteHtml}
   ${addHtml}
@@ -1318,13 +1529,6 @@ function orderView(){
   ${body}
   <details class="card noprint"><summary><b>Så räknas underlaget</b> <span class="hint">PWOR skickar ingen order</span></summary><p class="hint" style="margin:8px 0 0">Beräknade rader räknas från satserna du angett: receptmängder, enhetsomräkning och avrundning uppåt till hela förpackningar enligt Råvaror, efter lager och buffert, och jämfört mot Standardbeställning. Egna rader är varor du lägger till här, eller produkter med X som Admin ställt in att beställas som standard.</p></details>`;
 }
-async function shareOrder(){
-  const t=orderText(); const toast=document.getElementById('toast');
-  try{ if(navigator.share){ await navigator.share({title:'Beställningsunderlag',text:t}); return; } }catch(e){ return; }
-  try{ await navigator.clipboard.writeText(t); toast.textContent='Kopierat. Klistra in i ett mejl eller meddelande.'; }
-  catch(e){ toast.textContent='Markera och kopiera listan manuellt.'; }
-}
-
 
 let cookFull=false;
 function setCookFull(v){ cookFull=v; render(); }
