@@ -1513,6 +1513,277 @@ export async function handleRequest(req, res) {
       return send(res, 405, { error: "method" });
     }
 
+    // --- POWR-33: typdagsmallar (X + satser), tenant-scopade ---
+    if (url.pathname === "/api/day-templates") {
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      const idParam = url.searchParams.get("id");
+      const id = idParam != null && idParam !== "" ? Number(idParam) : null;
+
+      const mapTpl = (r) => ({
+        id: Number(r.id),
+        namn: r.namn,
+        lineCount: Number(r.line_count) || 0,
+        createdEmail: r.created_email || "",
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      });
+
+      if (req.method === "GET") {
+        if (id != null) {
+          if (!Number.isFinite(id) || id < 1) return send(res, 400, { error: "id krävs" });
+          const rows = await sql(
+            `select t.id, t.namn, t.created_email, t.created_at, t.updated_at,
+                    (select count(*)::int from day_template_line l where l.template_id=t.id) as line_count
+               from day_template t where t.restaurant_slug=$1 and t.id=$2`,
+            [R, id]
+          );
+          if (!rows.length) return send(res, 404, { error: "Mallen finns inte" });
+          const lines = await sql(
+            `select line_id, x, sats::float8 as sats, gor, kommentar
+               from day_template_line where template_id=$1 order by line_id`,
+            [id]
+          );
+          const lineMap = {};
+          for (const l of lines) {
+            lineMap[l.line_id] = {
+              x: !!l.x,
+              sats: l.sats == null ? null : Number(l.sats),
+              gor: l.gor || "",
+              kommentar: l.kommentar || "",
+            };
+          }
+          return send(res, 200, { template: mapTpl(rows[0]), lines: lineMap });
+        }
+        const rows = await sql(
+          `select t.id, t.namn, t.created_email, t.created_at, t.updated_at,
+                  (select count(*)::int from day_template_line l where l.template_id=t.id) as line_count
+             from day_template t where t.restaurant_slug=$1
+             order by lower(t.namn), t.id`,
+          [R]
+        );
+        return send(res, 200, { templates: rows.map(mapTpl) });
+      }
+
+      if (req.method === "POST") {
+        const body = await parseJson(req);
+        const namn = String(body.namn ?? "").trim().slice(0, 80);
+        if (!namn) return send(res, 400, { error: "namn krävs" });
+        const fromDay = String(body.fromDay ?? "").trim();
+        let linesIn = body.lines && typeof body.lines === "object" ? body.lines : null;
+        if (fromDay) {
+          if (!DAY.test(fromDay)) return send(res, 400, { error: "fromDay=YYYY-MM-DD krävs" });
+          const dayRows = await sql(
+            `select line_id, x, sats::float8 as sats, gor, kommentar
+               from prep_line_state
+              where restaurant_slug=$1 and day=$2
+                and (x = true or (sats is not null and sats > 0) or gor <> '')`,
+            [R, fromDay]
+          );
+          linesIn = {};
+          for (const r of dayRows) {
+            linesIn[r.line_id] = {
+              x: !!r.x,
+              sats: r.sats == null || !(Number(r.sats) > 0) ? null : Number(r.sats),
+              gor: String(r.gor || "").slice(0, 500),
+              kommentar: String(r.kommentar || "").slice(0, 500),
+            };
+          }
+        }
+        if (!linesIn || !Object.keys(linesIn).length) {
+          return send(res, 400, { error: "Inga X/satser att spara. Fyll i preplistan först." });
+        }
+        const force = body.force === true;
+        const existing = await sql(
+          `select id, namn from day_template where restaurant_slug=$1 and lower(namn)=lower($2)`,
+          [R, namn]
+        );
+        if (existing.length && !force) {
+          return send(res, 409, {
+            error: "En mall med det namnet finns redan",
+            id: Number(existing[0].id),
+            namn: existing[0].namn,
+          });
+        }
+        let tplId;
+        if (existing.length) {
+          tplId = Number(existing[0].id);
+          await sql(
+            `update day_template set namn=$3, updated_at=now() where restaurant_slug=$1 and id=$2`,
+            [R, tplId, namn]
+          );
+          await sql(`delete from day_template_line where template_id=$1`, [tplId]);
+        } else {
+          const ins = await sql(
+            `insert into day_template (restaurant_slug, namn, created_by, created_email, created_at, updated_at)
+             values ($1,$2,$3,$4,now(),now()) returning id`,
+            [R, namn, a.user.id, a.user.email || ""]
+          );
+          tplId = Number(ins[0].id);
+        }
+        let saved = 0;
+        for (const [lineId, s] of Object.entries(linesIn).slice(0, 500)) {
+          if (typeof lineId !== "string" || lineId.length > 40) continue;
+          const x = !!s?.x;
+          const sats = s?.sats == null || s?.sats === "" || !(Number(s.sats) > 0) ? null : Number(s.sats);
+          const gor = String(s?.gor ?? "").slice(0, 500);
+          const kommentar = String(s?.kommentar ?? "").slice(0, 500);
+          if (!x && sats == null && !gor) continue;
+          await sql(
+            `insert into day_template_line (template_id, line_id, x, sats, gor, kommentar)
+             values ($1,$2,$3,$4,$5,$6)
+             on conflict (template_id, line_id) do update set
+               x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar`,
+            [tplId, lineId, x, sats, gor, kommentar]
+          );
+          saved++;
+        }
+        if (!saved) {
+          if (!existing.length) await sql(`delete from day_template where id=$1 and restaurant_slug=$2`, [tplId, R]);
+          return send(res, 400, { error: "Inga X/satser att spara. Fyll i preplistan först." });
+        }
+        await audit(
+          a,
+          R,
+          existing.length ? "day-template.replace" : "day-template.create",
+          String(tplId),
+          ep,
+          existing.length ? { id: tplId, namn: existing[0].namn } : null,
+          { id: tplId, namn, lines: saved, fromDay: fromDay || null }
+        );
+        return send(res, 200, { ok: true, id: tplId, namn, lines: saved, replaced: !!existing.length });
+      }
+
+      if (req.method === "DELETE") {
+        if (!Number.isFinite(id) || id < 1) return send(res, 400, { error: "id krävs" });
+        const prev = await sql(
+          `select id, namn from day_template where restaurant_slug=$1 and id=$2`,
+          [R, id]
+        );
+        if (!prev.length) return send(res, 404, { error: "Mallen finns inte" });
+        await sql(`delete from day_template where restaurant_slug=$1 and id=$2`, [R, id]);
+        await audit(a, R, "day-template.delete", String(id), ep, { id, namn: prev[0].namn }, null);
+        return send(res, 200, { ok: true });
+      }
+
+      return send(res, 405, { error: "method" });
+    }
+
+    if (url.pathname === "/api/day-templates/apply" && req.method === "POST") {
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
+      const body = await parseJson(req);
+      const tplId = Number(body.id);
+      const day = String(body.day ?? "").trim();
+      const force = body.force === true;
+      if (!Number.isFinite(tplId) || tplId < 1) return send(res, 400, { error: "id krävs" });
+      if (!DAY.test(day)) return send(res, 400, { error: "day=YYYY-MM-DD krävs" });
+
+      const tpl = await sql(
+        `select id, namn from day_template where restaurant_slug=$1 and id=$2`,
+        [R, tplId]
+      );
+      if (!tpl.length) return send(res, 404, { error: "Mallen finns inte" });
+
+      const occupied = await sql(
+        `select count(*)::int as n from prep_line_state
+          where restaurant_slug=$1 and day=$2
+            and (x = true or (sats is not null and sats > 0) or gor <> '')`,
+        [R, day]
+      );
+      const occupiedN = Number(occupied[0]?.n) || 0;
+      if (occupiedN > 0 && !force) {
+        return send(res, 409, {
+          error: "Dagen har redan ifyllda X/satser. Bekräfta om du vill skriva över dem.",
+          occupied: occupiedN,
+          day,
+        });
+      }
+
+      const lines = await sql(
+        `select line_id, x, sats::float8 as sats, gor, kommentar
+           from day_template_line where template_id=$1`,
+        [tplId]
+      );
+      if (!lines.length) return send(res, 400, { error: "Mallen är tom" });
+
+      // Clear chef make-fields on this day before applying (keeps best_*/checked if row exists).
+      const beforeRows = await sql(
+        `select line_id, x, sats::float8 as sats, gor, kommentar, checked
+           from prep_line_state where restaurant_slug=$1 and day=$2
+             and (x = true or (sats is not null and sats > 0) or gor <> '' or kommentar <> '')`,
+        [R, day]
+      );
+      await sql(
+        `update prep_line_state
+            set x=false, sats=null, gor='', kommentar='', updated_at=now()
+          where restaurant_slug=$1 and day=$2
+            and (x = true or (sats is not null and sats > 0) or gor <> '' or kommentar <> '')`,
+        [R, day]
+      );
+
+      let applied = 0;
+      for (const l of lines) {
+        const prevRows = await sql(
+          `select x, sats::float8 as sats, gor, kommentar, best_on, best_ravara, best_lev, best_forp,
+                  best_antal::float8 as best_antal, checked
+             from prep_line_state where restaurant_slug=$1 and day=$2 and line_id=$3`,
+          [R, day, l.line_id]
+        );
+        const prev = prevRows[0] || null;
+        const next = {
+          x: !!l.x,
+          sats: l.sats == null || !(Number(l.sats) > 0) ? null : Number(l.sats),
+          gor: String(l.gor || "").slice(0, 500),
+          kommentar: String(l.kommentar || "").slice(0, 500),
+          best_on: prev ? !!prev.best_on : false,
+          best_lev: prev ? String(prev.best_lev || "") : "",
+          best_forp: prev ? String(prev.best_forp || "") : "",
+          best_antal: prev ? Number(prev.best_antal) || 0 : 0,
+          checked: prev ? !!prev.checked : false,
+          best_ravara: prev ? String(prev.best_ravara || "") : "",
+        };
+        await sql(
+          `insert into prep_line_state (restaurant_slug, day, line_id, x, sats, gor, kommentar, best_on, best_lev, best_forp, best_antal, checked, best_ravara, updated_at)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
+           on conflict (restaurant_slug, day, line_id) do update set
+             x=excluded.x, sats=excluded.sats, gor=excluded.gor, kommentar=excluded.kommentar, updated_at=now()`,
+          [
+            R,
+            day,
+            l.line_id,
+            next.x,
+            next.sats,
+            next.gor,
+            next.kommentar,
+            next.best_on,
+            next.best_lev,
+            next.best_forp,
+            next.best_antal,
+            next.checked,
+            next.best_ravara,
+          ]
+        );
+        applied++;
+      }
+
+      await audit(
+        a,
+        R,
+        force ? "day-template.apply-force" : "day-template.apply",
+        `${tplId}:${day}`,
+        ep,
+        { occupied: beforeRows.length, lines: beforeRows },
+        { templateId: tplId, namn: tpl[0].namn, day, applied }
+      );
+      return send(res, 200, {
+        ok: true,
+        id: tplId,
+        namn: tpl[0].namn,
+        day,
+        applied,
+        overwritten: occupiedN,
+      });
+    }
+
     return send(res, 404, { error: "not found" });
   } catch (e) {
     console.error(e);
