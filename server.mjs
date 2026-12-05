@@ -1,13 +1,26 @@
 import http from "node:http";
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { sql, dbBackend } from "./db.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
-const INDEX_HTML = join(ROOT, "public", "index.html");
+const PUBLIC_DIR = join(ROOT, "public");
+const INDEX_HTML = join(PUBLIC_DIR, "index.html");
 const PORT = Number(process.env.PORT || 8787);
+const STATIC_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+};
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TOKEN_MS = 12 * 3600 * 1000;
 const AUTH_DEFAULT_ABS_H = 8;
@@ -35,7 +48,8 @@ const send = (res, code, body, type = "application/json; charset=utf-8") => {
   if (String(type).includes("text/html")) {
     headers["content-security-policy"] =
       "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; " +
-      "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
+      "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+      "connect-src 'self'; worker-src 'self'; manifest-src 'self'";
   } else {
     headers["content-security-policy"] = "default-src 'none'; frame-ancestors 'none'";
   }
@@ -346,8 +360,56 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
 
-    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      return send(res, 200, await readFile(INDEX_HTML, "utf8"), "text/html; charset=utf-8");
+    if ((req.method === "GET" || req.method === "HEAD") && (url.pathname === "/" || url.pathname === "/index.html")) {
+      const html = await readFile(INDEX_HTML, "utf8");
+      if (req.method === "HEAD") {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "content-length": Buffer.byteLength(html),
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "no-referrer",
+        });
+        return res.end();
+      }
+      return send(res, 200, html, "text/html; charset=utf-8");
+    }
+    // Public static assets (PWA manifest, SW, icons, offline page) — no auth.
+    if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/")) {
+      const rel = normalize(url.pathname).replace(/^(\.\.[/\\])+/, "").replace(/^[/\\]+/, "");
+      if (rel && !rel.includes("..")) {
+        const filePath = join(PUBLIC_DIR, rel);
+        if (filePath.startsWith(PUBLIC_DIR + sep) || filePath === PUBLIC_DIR) {
+          try {
+            const st = await stat(filePath);
+            if (st.isFile()) {
+              const type = STATIC_TYPES[extname(filePath).toLowerCase()] || "application/octet-stream";
+              // Service worker must revalidate so kitchen phones pick up SW updates.
+              const headers = {
+                "content-type": type,
+                "cache-control": rel === "sw.js" ? "no-cache" : "public, max-age=3600",
+                "x-content-type-options": "nosniff",
+                "x-frame-options": "DENY",
+                "referrer-policy": "no-referrer",
+                "content-length": String(st.size),
+              };
+              if (String(type).includes("text/html")) {
+                headers["content-security-policy"] =
+                  "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; " +
+                  "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+                  "connect-src 'self'; worker-src 'self'; manifest-src 'self'";
+              }
+              if (rel === "sw.js") headers["service-worker-allowed"] = "/";
+              res.writeHead(200, headers);
+              if (req.method === "HEAD") return res.end();
+              return res.end(await readFile(filePath));
+            }
+          } catch {
+            /* fall through to 404 after auth paths */
+          }
+        }
+      }
     }
     if (url.pathname === "/api/health" && req.method === "GET") {
       // Minimal public probe: backend kind + whether Postgres answers. No seed/secret details.

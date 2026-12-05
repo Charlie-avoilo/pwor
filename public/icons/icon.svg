@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Powr">
+  <rect width="512" height="512" rx="96" fill="#1f2328"/>
+  <rect x="64" y="64" width="384" height="384" rx="72" fill="#c2410c"/>
+  <text x="256" y="330" text-anchor="middle" font-family="system-ui,Segoe UI,sans-serif" font-size="260" font-weight="800" fill="#ffffff">P</text>
+</svg>

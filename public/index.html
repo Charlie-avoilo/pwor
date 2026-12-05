@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2328">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Powr kök">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
 <title>Powr - klickbar prototyp</title>
 <style>
 :root{--bg:#f4f1ec;--card:#fff;--ink:#1f2328;--mut:#6b7280;--line:#e5e1da;--acc:#c2410c;--acc2:#fff1e8;--ok:#15803d;--warn:#b45309;--warnbg:#fef3c7;--blue:#1d4ed8;--blue-bg:#e8efff}
@@ -2071,6 +2079,11 @@ function syncAdminRoute(){
 window.addEventListener('hashchange',syncAdminRoute);
 syncAdminRoute();
 render(); authLoad();
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  });
+}
 </script>
 </body>
 </html>
