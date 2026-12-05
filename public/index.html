@@ -6,12 +6,12 @@
 <meta name="theme-color" content="#1f2328">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Powr kök">
+<meta name="apple-mobile-web-app-title" content="PWOR kök">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/icons/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
-<title>Powr - klickbar prototyp</title>
+<title>PWOR - klickbar prototyp</title>
 <style>
 :root{--bg:#f4f1ec;--card:#fff;--ink:#1f2328;--mut:#6b7280;--line:#e5e1da;--acc:#c2410c;--acc2:#fff1e8;--ok:#15803d;--warn:#b45309;--warnbg:#fef3c7;--blue:#1d4ed8;--blue-bg:#e8efff}
 *{box-sizing:border-box}
@@ -294,7 +294,7 @@ main{padding-bottom:96px}
 <body>
 <header>
   <div class="top">
-    <div class="logo">Powr<small>prototyp</small></div>
+    <div class="logo">PWOR<small>prototyp</small></div>
     <div class="tenant" id="tenant"></div>
     <a id="leaveAdmin" class="leave" href="#" onclick="leaveAdmin();return false" style="display:none">&larr; Lämna Admin</a>
     <div class="roles" role="tablist" aria-label="Roll">
@@ -304,7 +304,7 @@ main{padding-bottom:96px}
   </div>
   <nav class="tabs" id="tabs"></nav>
 </header>
-<div class="banner screen">Prototyp. Powr skickar ingen order: du ringer, mejlar eller lägger beställningen själv.</div>
+<div class="banner screen">Prototyp. PWOR skickar ingen order: du ringer, mejlar eller lägger beställningen själv.</div>
 <div id="rolebar" class="rolebar noprint"></div>
 <div id="pstat" class="pstat noprint"></div>
 <main id="main"></main>
@@ -709,7 +709,7 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
-  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Powr skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
+  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Du ändrar inget i listan.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
   admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
@@ -718,7 +718,7 @@ function render(){
   if(!AUTH.ready||!AUTH.ok){
     document.body.dataset.role='chef'; document.body.dataset.admin='0';
     document.getElementById('leaveAdmin').style.display='none';
-    document.querySelector('.logo').innerHTML='Powr<small>prototyp</small>';
+    document.querySelector('.logo').innerHTML='PWOR<small>prototyp</small>';
     ten.innerHTML='';
     document.getElementById('tabs').innerHTML='';
     document.getElementById('rolebar').innerHTML='';
@@ -743,7 +743,7 @@ function render(){
   ['Chef','Kock'].forEach(n=>document.getElementById('role'+n).classList.toggle('on',role===n.toLowerCase()));
   document.body.dataset.role=role; document.body.dataset.admin=ADMINPAGE?'1':'';
   document.getElementById('leaveAdmin').style.display=ADMINPAGE?'':'none';
-  document.querySelector('.logo').innerHTML=ADMINPAGE?'Powr Admin<small>kräver PIN</small>':'Powr<small>prototyp</small>';
+  document.querySelector('.logo').innerHTML=ADMINPAGE?'PWOR Admin<small>kräver PIN</small>':'PWOR<small>prototyp</small>';
   document.getElementById('foot').innerHTML=(role==='chef'&&!ADMINPAGE&&AUTH.role==='admin')?'<a href="#admin">Admin (kräver PIN)</a>':'';
   const gated=ADMINPAGE&&!admAuthed();
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
@@ -1236,7 +1236,7 @@ function stdSummary(calc){
   return parts.length?'Mot standardbeställning (gräns '+Math.round(DATA.kalk.dev*100)+' %): '+parts.join(', '):'';
 }
 function orderText(){
-  let t='Beställningsunderlag (skickas ej av Powr)\n';
+  let t='Beställningsunderlag (skickas ej av PWOR)\n';
   const cols=supColumns(), res=calcResult();
   if(!cols.length) return t+'\nInga rader än.\n';
   cols.forEach(([s,c])=>{
@@ -1316,7 +1316,7 @@ function orderView(){
   ${addHtml}
   ${stockCard(res)}
   ${body}
-  <details class="card noprint"><summary><b>Så räknas underlaget</b> <span class="hint">Powr skickar ingen order</span></summary><p class="hint" style="margin:8px 0 0">Beräknade rader räknas från satserna du angett: receptmängder, enhetsomräkning och avrundning uppåt till hela förpackningar enligt Råvaror, efter lager och buffert, och jämfört mot Standardbeställning. Egna rader är varor du lägger till här, eller produkter med X som Admin ställt in att beställas som standard.</p></details>`;
+  <details class="card noprint"><summary><b>Så räknas underlaget</b> <span class="hint">PWOR skickar ingen order</span></summary><p class="hint" style="margin:8px 0 0">Beräknade rader räknas från satserna du angett: receptmängder, enhetsomräkning och avrundning uppåt till hela förpackningar enligt Råvaror, efter lager och buffert, och jämfört mot Standardbeställning. Egna rader är varor du lägger till här, eller produkter med X som Admin ställt in att beställas som standard.</p></details>`;
 }
 async function shareOrder(){
   const t=orderText(); const toast=document.getElementById('toast');
@@ -1789,7 +1789,7 @@ function audDownload(filename, text, mime){
 function audExportName(ext){
   const slug=(AUTH.restaurant||'powr').replace(/[^a-z0-9_-]+/gi,'-');
   const day=new Date().toISOString().slice(0,10);
-  return `powr-andringslogg-${slug}-${day}.${ext}`;
+  return `pwor-andringslogg-${slug}-${day}.${ext}`;
 }
 function audExportCsv(){
   if(!admAuthed()){ admExpired(); return; }
@@ -2285,7 +2285,7 @@ async function admLogin(){
     const r=await afetch('api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin})});
     if(r.ok){ const j=await r.json(); ADM.token=j.token; ADM.exp=j.expires; ADM.def=!!j.fromEnv; ADM.msg=''; admStore(); render(); return; }
     const j=await r.json().catch(()=>({}));
-    // Auth session gone (not PIN wrong): return to login — Admin PIN cannot unlock without Powr login.
+    // Auth session gone (not PIN wrong): return to login — Admin PIN cannot unlock without PWOR login.
     if(r.status===401 && /sessionen har gått ut|logga in först/i.test(String(j.error||''))){
       authClearExpired(j.error||'Sessionen har gått ut. Logga in igen.');
       ADMINPAGE=true; render(); return;

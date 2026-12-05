@@ -1,5 +1,5 @@
-/* Powr PWA service worker — shell cache + network-first API */
-const CACHE = "powr-shell-v1";
+/* PWOR PWA service worker — shell cache + network-first API */
+const CACHE = "pwor-shell-v2";
 const SHELL = [
   "/",
   "/index.html",

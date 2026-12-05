@@ -1,4 +1,4 @@
-# Powr
+# PWOR
 
 Kitchen prep and order app for Quan. Multi-tenant auth with managed Postgres on Cursor publish-app hosting (`cursor-app.json` declares `database: postgres`).
 

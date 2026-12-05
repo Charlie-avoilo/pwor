@@ -1379,7 +1379,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Powr prototyp-app på http://localhost:${PORT}`);
+  console.log(`PWOR prototyp-app på http://localhost:${PORT}`);
   if (!bootAdminPin()) {
     console.warn("Admin unlock: " + ADMIN_PIN_MISSING_SV);
   }
