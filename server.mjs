@@ -729,7 +729,17 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (url.pathname === "/api/health" && req.method === "GET") {
-      // Minimal public probe: backend kind + whether Postgres answers. No seed/secret details.
+      // Public liveness only — no backend/db details for unauthenticated callers.
+      return send(res, 200, { ok: true });
+    }
+
+    const a = await needAuth(req, res);
+    if (!a) return;
+    const R = a.current.slug;
+    const ep = req.method + " " + url.pathname;
+
+    if (url.pathname === "/api/health/detail" && req.method === "GET") {
+      if (!(await needRole(req, res, ["admin", "chef"]))) return;
       const db = dbBackend();
       let migrate = db === "postgres" ? "unknown" : "pglite";
       try {
@@ -743,11 +753,6 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 200, { ok: true, db, migrate });
     }
-
-    const a = await needAuth(req, res);
-    if (!a) return;
-    const R = a.current.slug;
-    const ep = req.method + " " + url.pathname;
 
     if (url.pathname === "/api/admin/login" && req.method === "POST") {
       if (!(await needRole(req, res, ["admin"]))) return;
