@@ -107,8 +107,17 @@ main.xwide{max-width:1500px}
 .pl.sh .nm{font-weight:800}
 .pl.z{background:#f1efea}
 .pl.done .nm{text-decoration:line-through;color:#777}
+.pl.pagaar .nm{color:#92400e}
 .pl.auto .nm{color:#777}
 .pl.auto input[type=checkbox]{opacity:.55}
+.pst{border:1px solid #888;background:#fff;color:#555;font:inherit;font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;min-height:26px;flex:none;cursor:pointer;line-height:1.1}
+.pst.on{border-color:#b45309;background:#fff8e6;color:#92400e}
+.pst.klar.on{border-color:#15803d;background:#dcfce7;color:#15803d}
+.stl.pagaar{color:#b45309;font-weight:700}
+.stl.klar{color:#15803d;font-weight:700}
+.statctl{display:inline-flex;align-items:center;gap:4px;flex:none}
+.todorow.pagaar .todot b{color:#92400e}
+.todopst{margin-left:4px}
 .nmwrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .nm{overflow-wrap:anywhere}
 .nm.tap{cursor:pointer;text-decoration:underline dotted #777;text-underline-offset:3px}
@@ -276,9 +285,10 @@ main{padding-bottom:96px}
 .card.todo h3{margin:0 0 8px;font-size:17px;border-bottom:2px solid #15803d;padding-bottom:4px}
 .todorow{padding:8px 0;border-top:1px solid var(--line)}
 .todorow:first-of-type{border-top:0}
-.todol{display:flex;gap:12px;align-items:center;cursor:pointer}
+.todol{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .todol input{width:30px;height:30px;flex:none}
-.todot{display:flex;flex-direction:column;font-size:17px;line-height:1.25}
+.todot{display:flex;flex-direction:column;font-size:17px;line-height:1.25;flex:1;min-width:0}
+.todopst{flex:none;margin-left:auto}
 .todoq{font-size:15px;color:#b91c1c;font-weight:700}
 .todorow.done .todot{text-decoration:line-through;color:#777}
 .todorow.done .todoq{color:#777}
@@ -409,7 +419,7 @@ async function authLoad(){
     AUTH.ok=true; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=(j.currentRestaurant&&j.currentRestaurant.slug)||AUTH.restaurant||'quan';
     AUTH.role=(j.currentRestaurant&&j.currentRestaurant.role)||((AUTH.restaurants[0]&&AUTH.restaurants[0].role)||'chef'); if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.msg='';
   }catch(e){ authClearExpired('Sessionen har gått ut. Logga in igen.'); }
-  AUTH.ready=true; authStore(); render(); if(AUTH.ok){ await loadDay(); await pollPendingSuggestions(true); }
+  AUTH.ready=true; authStore(); render(); if(AUTH.ok){ await loadDay(); await pollPendingSuggestions(true); await loadMyPoints(true); }
 }
 function authView(){
   const ropts=AUTH.restaurants.map(r=>`<option value="${esc(r.slug)}">${esc(r.namn)} (${r.role==='admin'?'admin':r.role==='kock'?'kock':'kökschef'})</option>`).join('');
@@ -429,12 +439,12 @@ async function authLogin(){
   try{ const r=await rawFetch('api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password,restaurant})});
     const j=await r.json().catch(()=>({})); if(!r.ok){ if(err) err.textContent=j.error||'Kunde inte logga in.'; return; }
     AUTH.token=j.token; AUTH.exp=j.expires||0; AUTH.user=j.user; AUTH.restaurants=j.restaurants||[]; AUTH.restaurant=j.currentRestaurant.slug; AUTH.role=j.currentRestaurant.role; if(AUTH.role==='kock') role='kock'; AUTH.session=j.session||null; AUTH.ok=true; AUTH.msg='';
-    authStore(); syncAdminRoute(); render(); await loadDay(); await pollPendingSuggestions(true);
+    authStore(); syncAdminRoute(); render(); await loadDay(); await pollPendingSuggestions(true); await loadMyPoints(true);
   }catch(e){ if(err) err.textContent='Kunde inte logga in just nu.'; }
 }
 async function authLogout(){
   try{ if(AUTH.token) await afetch('api/auth/logout',{method:'POST'}); }catch(e){}
-  AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null; AUTH.ok=false; AUTH.msg=''; ADM.token=null; ADM.exp=0; ADM.msg=''; SUG.pendingCount=0; SUG.rows=[]; authStore(); admStore();
+  AUTH.token=''; AUTH.exp=0; AUTH.user=null; AUTH.restaurants=[]; AUTH.session=null; AUTH.ok=false; AUTH.msg=''; ADM.token=null; ADM.exp=0; ADM.msg=''; SUG.pendingCount=0; SUG.rows=[]; MY_PTS.enabled=false; MY_PTS.points=0; MY_PTS.rules=[]; MY_PTS.probed=false; MY_PTS.err=''; authStore(); admStore();
   window.location.hash=''; ADMINPAGE=false; role='chef'; tab='lista'; render();
 }
 function switchRestaurant(v){
@@ -443,7 +453,8 @@ function switchRestaurant(v){
   if(AUTH.role!=='admin'&&ADMINPAGE){ history.replaceState(null,'',location.pathname+location.search); ADMINPAGE=false; role='chef'; tab='lista'; }
   ADM.token=null; ADM.exp=0; ADM.msg=''; admStore();
   COOKS.list=[]; COOKS.loaded=false; cookFilter='alla';
-  prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; SUG.pendingCount=0; render(); loadDay();
+  MY_PTS.enabled=false; MY_PTS.points=0; MY_PTS.rules=[]; MY_PTS.probed=false; MY_PTS.err='';
+  prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; SUG.pendingCount=0; render(); loadDay().then(()=>loadMyPoints(true));
 }
 let tab = role==='chef' ? 'lista' : role==='kock' ? 'prep' : 'rader';
 let DEF = {};
@@ -481,9 +492,10 @@ function pointsToggleCard(){
   const on=pointsEnabled();
   return `<section class="card admsup"><h3>Poängsystem</h3>
     <label class="admf" style="display:flex;align-items:center;gap:10px;margin:8px 0"><input type="checkbox" ${on?'checked':''} onchange="admSetPointsEnabled(this.checked)" aria-label="Aktivera poängsystem"> Aktivera poängsystem (experimentellt)</label>
-    <p class="hint">Av som standard. När det är av får ingen poäng och kock/kökschef ser ingen poäng-vy. Stub: 1 poäng per typ och dag (prep avbockad / förslag godkänt). Quan ska lämnas av tills ni vill testa.</p></section>`;
+    <p class="hint">Av som standard. När det är av delas inga poäng ut och poäng-fliken döljs. Stub: 1 poäng per typ och dag (prep avbockad / förslag godkänt). Quan ska lämnas av tills ni vill testa.</p></section>`;
 }
 const PTS={rows:[],rules:[],loading:false,err:'',enabled:false};
+const MY_PTS={enabled:false,points:0,rules:[],loading:false,err:'',probed:false};
 async function loadPoints(){
   if(!pointsEnabled()){ PTS.rows=[]; PTS.rules=[]; PTS.enabled=false; PTS.err=''; PTS.loading=false; if(role==='admin'&&tab==='poang') render(); return; }
   PTS.loading=true; PTS.err=''; if(role==='admin'&&tab==='poang') render();
@@ -496,13 +508,40 @@ async function loadPoints(){
   }catch(e){ PTS.err='Kunde inte hämta poäng.'; PTS.rows=[]; }
   PTS.loading=false; if(role==='admin'&&tab==='poang') render();
 }
+async function loadMyPoints(force){
+  if(!AUTH.ok || AUTH.role!=='kock'){ MY_PTS.enabled=false; MY_PTS.points=0; MY_PTS.rules=[]; MY_PTS.probed=true; return; }
+  if(MY_PTS.loading && !force) return;
+  MY_PTS.loading=true; MY_PTS.err='';
+  try{
+    const r=await afetch('api/points/me',{cache:'no-store'});
+    if(!r.ok) throw 0;
+    const j=await r.json();
+    const was=MY_PTS.enabled;
+    MY_PTS.enabled=!!j.enabled;
+    MY_PTS.points=Number(j.points)||0;
+    MY_PTS.rules=j.rules||[];
+    MY_PTS.probed=true;
+    if(was && !MY_PTS.enabled && tab==='poang') tab='prep';
+  }catch(e){ MY_PTS.err='Kunde inte hämta poäng.'; MY_PTS.enabled=false; MY_PTS.probed=true; }
+  MY_PTS.loading=false;
+  if(role==='kock') render();
+}
 function adminPoints(){
   if(!pointsEnabled()) return `<div class="card"><b>Poängsystemet är av.</b><div class="hint">Slå på det under Gränsvärden om ni vill testa stubben.</div></div>`;
   const rules=PTS.rules.length?`<ul class="hint" style="margin:8px 0 0 18px">${PTS.rules.map(r=>`<li>${esc(r.reason)}: ${r.points} p (max 1/dag)</li>`).join('')}</ul>`:'';
-  const body=PTS.loading?'<p class="hint">Hämtar…</p>':PTS.err?`<p class="err">${esc(PTS.err)}</p>`:!PTS.rows.length?`<p class="hint">Inga poäng än. Stubben delar ut poäng när någon bockar av prep eller får ett förslag godkänt (max 1 per typ och dag).</p>`:
+  const body=PTS.loading?'<p class="hint">Hämtar…</p>':PTS.err?`<p class="err">${esc(PTS.err)}</p>`:!PTS.rows.length?`<p class="hint">Inga poäng än. Poäng delas ut när någon bockar av prep eller får ett förslag godkänt (max 1 per typ och dag).</p>`:
     `<table><tr><th>Namn</th><th>E-post</th><th class="r">Poäng</th></tr>${PTS.rows.map(b=>`<tr><td>${esc(b.namn||'')}</td><td>${esc(b.email||'')}</td><td class="r">${esc(String(b.points))}</td></tr>`).join('')}</table>`;
-  return `<div class="admintro card"><b>Poäng – stub (experimentellt).</b> Visas bara i Admin när systemet är på. Ingen kock-/kökschef-vy än.</div>
+  return `<div class="admintro card"><b>Poäng – stub (experimentellt).</b> Topplista för restaurangen. Kockar ser sitt eget saldo när systemet är på.</div>
     <div class="admbar"><span id="admtoast" class="hint" role="status">${esc(admToast)}</span><button class="btn sec sm" onclick="loadPoints()">Uppdatera</button></div>
+    <section class="card admsup"><h3>Topplista</h3>${body}${rules}</section>`;
+}
+function cookPointsView(){
+  if(!MY_PTS.enabled) return `<div class="card"><b>Poängsystemet är av.</b><div class="hint">Admin kan slå på det under Gränsvärden.</div></div>`;
+  const rules=MY_PTS.rules.length?`<ul class="hint" style="margin:8px 0 0 18px">${MY_PTS.rules.map(r=>`<li>${esc(r.reason)}: ${r.points} p (max 1/dag)</li>`).join('')}</ul>`:'';
+  const body=MY_PTS.loading?'<p class="hint">Hämtar…</p>':MY_PTS.err?`<p class="err">${esc(MY_PTS.err)}</p>`:
+    `<p style="font-size:28px;margin:8px 0"><b>${esc(String(MY_PTS.points))}</b> <span class="hint">poäng</span></p>`;
+  return `<div class="admintro card"><b>Dina poäng.</b> Enkel stub – max 1 poäng per typ och dag.</div>
+    <div class="admbar"><button class="btn sec sm" onclick="loadMyPoints(true)">Uppdatera</button></div>
     <section class="card admsup"><h3>Saldo</h3>${body}${rules}</section>`;
 }
 let CFG_LAYOUT=null, CFG_SUP=null, CFG_SESSION=null, SHEET=DATA.sheet, BASE=DATA.prep, SUP=DATA.sup;
@@ -605,12 +644,19 @@ function tomorrowKey(){ return addYmdKey(ymdSE(),1); }
 function labelForKey(k){ return new Date(k+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long'}); }
 function dateLabel(){ return labelForKey(dayKey()); }
 function tkey(base){ return base+'_'+(AUTH.restaurant||'quan'); }
+function lineProgress(p){
+  if(checked[p.id]) return 'klar';
+  if(p&&p.pagaar) return 'pagaar';
+  return '';
+}
 function lineState(p){
   const b=p.bestall||p._b||{};
-  return {x:!!p.x,sats:p.sats>0?p.sats:null,gor:p.gor||'',kommentar:p.kommentar||'',best_on:!!p.bestall,best_ravara:b.ravara||p.namn,best_lev:b.lev||'',best_forp:b.forp||'',best_antal:b.antal||0,checked:!!checked[p.id],assigned_user_id:p.assigned_user_id||null,assigned_email:p.assigned_email||'',assigned_namn:p.assigned_namn||''};
+  const klar=!!checked[p.id];
+  return {x:!!p.x,sats:p.sats>0?p.sats:null,gor:p.gor||'',kommentar:p.kommentar||'',best_on:!!p.bestall,best_ravara:b.ravara||p.namn,best_lev:b.lev||'',best_forp:b.forp||'',best_antal:b.antal||0,checked:klar,pagaar:!!p.pagaar&&!klar,assigned_user_id:p.assigned_user_id||null,assigned_email:p.assigned_email||'',assigned_namn:p.assigned_namn||''};
 }
 function applyLine(p,s){
   p.x=!!s.x; p.sats=s.sats>0?Number(s.sats):null; p.gor=s.gor||''; p.kommentar=s.kommentar||''; checked[p.id]=!!s.checked;
+  p.pagaar=!!s.pagaar&&!checked[p.id];
   p.assigned_user_id=s.assigned_user_id!=null&&s.assigned_user_id!==''?Number(s.assigned_user_id):null;
   p.assigned_email=s.assigned_email||''; p.assigned_namn=s.assigned_namn||'';
   const defOn=!!p.bestall, base=p.bestall||p._b||{ravara:p.namn};
@@ -623,7 +669,7 @@ function allStates(){ const m={}; prep.forEach(p=>{m[p.id]=lineState(p);}); retu
 function dirtyMap(cur){
   const dirty={}; cur=cur||allStates();
   for(const id in cur){
-    if(JSON.stringify(cur[id])!==P.snap[id]) dirty[id]=AUTH.role==='kock'?{checked:!!cur[id].checked,kommentar:cur[id].kommentar||''}:cur[id];
+    if(JSON.stringify(cur[id])!==P.snap[id]) dirty[id]=AUTH.role==='kock'?{checked:!!cur[id].checked,pagaar:!!cur[id].pagaar,kommentar:cur[id].kommentar||''}:cur[id];
   }
   return dirty;
 }
@@ -632,7 +678,7 @@ function setOfflineUi(){
   const el=document.getElementById('offbanner'); if(!el) return;
   if(P.offline){
     el.className='noprint on';
-    el.innerHTML='<b>Ingen nätanslutning.</b> Du kan fortsätta bocka av prep (Lucka/Grill/Fritös/Lunch). Ändringarna sparas på enheten och skickas när nätet är tillbaka.';
+    el.innerHTML='<b>Ingen nätanslutning.</b> Du kan fortsätta sätta pågår/klar på prep (Lucka/Grill/Fritös/Lunch). Ändringarna sparas på enheten och skickas när nätet är tillbaka.';
   } else { el.className='noprint'; el.textContent=''; }
 }
 function setConflictUi(){
@@ -999,11 +1045,11 @@ async function setDay(n){ if(SK.timer){ clearTimeout(SK.timer); await pushStock(
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
-function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
+function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang'){ if(role==='admin') loadPoints(); else if(role==='kock') loadMyPoints(true); } if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör, okänd omvandling och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
-  kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
-  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
+  kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.',poang:'<b>Kock:</b> ditt poängsaldo för den här restaurangen (visas bara när admin slagit på poängsystemet).'},
+  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentell topplista (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
 function render(){
   const ten=document.getElementById('tenant');
@@ -1041,7 +1087,7 @@ function render(){
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   document.body.dataset.tab=onKonto?'konto':(ADMINPAGE?(gated?'pin':tab):tab);
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
-    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
+    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
     const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
       ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
@@ -1059,6 +1105,7 @@ function render(){
   else if(role==='chef'&&tab==='forslag') m.innerHTML = chefSuggestView();
   else if(role==='chef') m.innerHTML = orderView();
   else if(role==='admin') m.innerHTML = adminView();
+  else if(role==='kock'&&tab==='poang') m.innerHTML = cookPointsView();
   else if(role==='kock'&&tab==='forslag') m.innerHTML = cookSuggestView();
   else m.innerHTML = cookView();
   if(gated){ const pi=document.getElementById('pinin'); if(pi&&document.activeElement!==pi) pi.focus(); }
@@ -1086,8 +1133,10 @@ function dockHtml(){
   if(role==='kock'){
     const todo=cookFull?prep.filter(p=>p.x):cookTodoRows().map(([p])=>p);
     const done=todo.filter(p=>checked[p.id]).length;
+    const going=todo.filter(p=>!checked[p.id]&&p.pagaar).length;
     const label=cookFilter==='mina'&&!cookFull?'mina':'';
-    return todo.length?`<div class="dockin"><div class="docktx"><b>${done} av ${todo.length} klara${label?' (mina)':''}</b><span>${done===todo.length?'Allt är gjort':'bocka av när du är klar'}</span></div></div>`:'';
+    const mid=going?`${going} pågår · `:'';
+    return todo.length?`<div class="dockin"><div class="docktx"><b>${done} av ${todo.length} klara${label?' (mina)':''}</b><span>${done===todo.length?'Allt är gjort':mid+'sätt pågår eller klar'}</span></div></div>`:'';
   }
   return '';
 }
@@ -1102,20 +1151,39 @@ function sugLines(){
     return p;
   });
 }
+function progressCtlHtml(p,i){
+  if(!p.x) return '';
+  const st=lineProgress(p);
+  const pid=jsq(p.id);
+  return `<span class="statctl" role="group" aria-label="Status ${esc(p.namn)}">
+    <button type="button" class="pst ${st==='pagaar'?'on':''}" onclick="setProgress('${pid}','pagaar')" aria-pressed="${st==='pagaar'?'true':'false'}">Pågår</button>
+    <button type="button" class="pst klar ${st==='klar'?'on':''}" onclick="setProgress('${pid}','klar')" aria-pressed="${st==='klar'?'true':'false'}">Klar</button>
+  </span>`;
+}
+function progressLabelHtml(p){
+  const st=lineProgress(p);
+  if(st==='pagaar') return `<span class="stl pagaar">pågår</span>`;
+  if(st==='klar') return `<span class="stl klar">klar</span>`;
+  return '';
+}
 function lineHtml(p,i,mode,z){
   const forslag=mode==='forslag', chef=mode==='chef'||forslag, link = p.typ==='recept' && DATA.recipes[p.recept];
   const pid=jsq(p.id);
+  const st=lineProgress(p);
   let sub='';
   if(chef&&p.x&&!forslag){
     if(p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
     else if(p.typ==='recept'&&p._pre) sub+=`<span class="stl">Förifyllt från Admin</span>`;
   }
   if(forslag&&p.x&&p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
+  if(!forslag&&p.x) sub+=progressLabelHtml(p);
   if(!chef&&p.x) sub+=assigneeLabel(p);
   if(!chef&&p.bestall&&p.x&&(p.bestall.antal||p.bestall.forp)) sub+=`<span class="stl ord">Beställs${p.bestall.antal?' '+fmt(p.bestall.antal)+' förp':''}${p.bestall.forp?' · '+esc(p.bestall.forp):''}</span>`;
   const asgn=(!forslag&&mode==='chef')?assignSelectHtml(p,i):'';
   const nm = `<div class="nmwrap"><span class="nm ${link?'tap':''}" ${link?`onclick="openCard('${jsq(p.recept)}')" title="Visa receptkort"`:''}>${esc(p.namn)}</span>${sub}${asgn}</div>`;
-  const cb = (!chef&&p.x) ? `<input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${pid}',this.checked)" aria-label="Klar: ${esc(p.namn)}">` : '';
+  // Status controls: kock always; chef on day list (not förslag). Same permission as checkoff — any X-row.
+  const canStatus=!forslag&&p.x&&(mode==='kock'||mode==='chef'||(!chef&&mode!=='forslag'));
+  const cb = canStatus ? progressCtlHtml(p,i) : '';
   let gor;
   if(chef){
     const xb=`<button class="xb ${p.x?'on':''}" onclick="${forslag?`sugToggleX('${pid}')`:`toggleX(${i})`}" aria-label="Göra ny: ${esc(p.namn)}" aria-pressed="${!!p.x}">X</button>`;
@@ -1131,7 +1199,8 @@ function lineHtml(p,i,mode,z){
   }
   const hc=!!(p.kommentar);
   const komOn=forslag?`sugSet('${pid}',{kommentar:this.value},false)`:`setField(${i},'kommentar',this.value)`;
-  return `<div class="pl ln ${z?'z':''} ${p.x?'on':''} ${hc?'hc':''} ${!chef&&p.x&&checked[p.id]?'done':''} ${!chef&&!p.x?'auto':''}"><div class="c1">${cb}${nm}</div><div class="gn c2">${gor}</div>
+  const rowCls=[z?'z':'',p.x?'on':'',hc?'hc':'',st==='klar'?'done':'',st==='pagaar'?'pagaar':'',!chef&&!p.x?'auto':''].filter(Boolean).join(' ');
+  return `<div class="pl ln ${rowCls}"><div class="c1">${cb}${nm}</div><div class="gn c2">${gor}</div>
     <div class="c3"><input type="text" list="sugg" value="${esc(p.kommentar||'')}" placeholder="${(chef&&p.x)||(!chef&&p.x)?'kommentar':''}" oninput="${komOn}" aria-label="Kommentar ${esc(p.namn)}"></div></div>`;
 }
 function colHtml(sida,kol,mode){
@@ -1273,7 +1342,7 @@ async function deleteTypdag(){
   }catch(e){ TPL.err='Kunde inte ta bort mallen just nu.'; render(); }
 }
 function chefList(){
-  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
+  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span><b class="k">Pågår</b>/<b class="k">Klar</b> syns för hela brigaden</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
   ${typdagCard()}
   ${paperSheet('chef')}
   <div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button><button class="btn sec" onclick="resetAll()">Nollställ dagens lista</button></div>`;
@@ -2159,14 +2228,16 @@ function cookView(){
   const todoPairs=cookTodoRows();
   const todo=todoPairs.map(([p])=>p);
   const done=todo.filter(p=>checked[p.id]).length;
+  const going=todo.filter(p=>!checked[p.id]&&p.pagaar).length;
   const pct=todo.length?Math.round(done/todo.length*100):100;
   const mineN=allTodo.filter(p=>cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId()).length;
-  const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}</span></div>
-    <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>
+  const ptsHint=MY_PTS.enabled?`<p class="hint noprint" style="margin:6px 2px 0"><button class="linkbtn" type="button" onclick="setTab('poang')">Dina poäng: ${esc(String(MY_PTS.points))}</button></p>`:'';
+  const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}${going?` · ${going} pågår`:''}</span></div>
+    <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>${ptsHint}
     <div class="bar"><i style="width:${pct}%"></i></div>
     <div class="pgtabs noprint" style="margin-top:10px"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>
     ${cookFull?'':`<div class="pgtabs noprint" style="margin-top:6px"><button class="${cookFilter==='alla'?'on':''}" onclick="setCookFilter('alla')">Alla</button><button class="${cookFilter==='mina'?'on':''}" onclick="setCookFilter('mina')">Mina${mineN?` <span class="pgn">${mineN}</span>`:''}</button></div>
-    <p class="hint noprint" style="margin:6px 2px 0">Tilldelning är valfri — du kan bocka av utan att vara tilldelad.</p>`}`;
+    <p class="hint noprint" style="margin:6px 2px 0">Status: tom · pågår · klar. Tilldelning är valfri — du kan sätta status utan att vara tilldelad.</p>`}`;
   if(cookFull) return head+paperSheet('kock')+`<div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button></div>`;
   if(!allTodo.length) return head+`<div class="card empty"><b>Inget att göra ännu.</b><br>Kökschefen har inte kryssat något för den här dagen.</div>`;
   if(cookFilter==='mina'&&!todo.length) return head+`<div class="card empty"><b>Inga tilldelade poster.</b><br>Byt till Alla eller be kökschefen tilldela dig en rad.</div>`;
@@ -2179,7 +2250,9 @@ function cookView(){
       const q=[p.typ==='recept'&&p.sats?fmt(p.sats)+' sats':'',p.gor?esc(p.gor):'',p.bestall&&p.bestall.antal?fmt(p.bestall.antal)+' förp':''].filter(Boolean).join(' · ');
       const who=p.assigned_namn||p.assigned_email;
       const mine=cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId();
-      return `<div class="todorow ${checked[p.id]?'done':''}"><label class="todol"><input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${jsq(p.id)}',this.checked)" aria-label="Klar: ${esc(p.namn)}"><span class="todot"><b>${esc(p.namn)}</b>${who?`<span class="todowho">${mine?'Din uppgift':esc(who)}</span>`:''}${q?`<span class="todoq">${q}</span>`:''}</span></label>
+      const st=lineProgress(p);
+      return `<div class="todorow ${st==='klar'?'done':''} ${st==='pagaar'?'pagaar':''}"><div class="todol"><span class="todot"><b>${esc(p.namn)}</b>${who?`<span class="todowho">${mine?'Din uppgift':esc(who)}</span>`:''}${q?`<span class="todoq">${q}</span>`:''}</span>
+        <span class="todopst">${progressCtlHtml(p,i)}</span></div>
         ${link?`<button class="linkbtn" onclick="openCard('${jsq(p.recept)}')">Receptkort</button>`:''}
         <input type="text" class="todoc" list="sugg" value="${esc(p.kommentar||'')}" placeholder="Kommentar" oninput="setField(${i},'kommentar',this.value)" aria-label="Kommentar ${esc(p.namn)}"></div>`;
     }).join('')}</section>`;
@@ -2187,7 +2260,23 @@ function cookView(){
   return head+`<datalist id="sugg">${SUGG.map(x=>`<option value="${x}">`).join('')}</datalist><div class="todogrid">${cards}</div>`;
 }
 
-function toggle(name,v){ checked[name]=v; save(); render(); }
+function toggle(name,v){
+  checked[name]=!!v;
+  const p=prep.find(x=>x.id===name);
+  if(p&&v) p.pagaar=false;
+  save(); render();
+}
+/** Set prep progress: '' | 'pagaar' | 'klar'. Toggle off if same status pressed again. */
+function setProgress(name,status){
+  const p=prep.find(x=>x.id===name);
+  if(!p||!p.x) return;
+  const cur=lineProgress(p);
+  const next=cur===status?'':status;
+  if(next==='klar'){ checked[name]=true; p.pagaar=false; }
+  else if(next==='pagaar'){ checked[name]=false; p.pagaar=true; }
+  else { checked[name]=false; p.pagaar=false; }
+  save(); render();
+}
 
 const SUG={day:null, rows:[], draft:{}, msg:'', loading:false, err:'', pendingCount:0, pendingPoll:false};
 async function pollPendingSuggestions(force){
