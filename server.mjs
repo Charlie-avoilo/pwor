@@ -1500,10 +1500,10 @@ export async function handleRequest(req, res) {
       // Authenticated + tenant-scoped via needAuth (R). Kitchen keys are readable by any
       // member so logged-in polling works; session/settings are admin-only.
       const key = (url.searchParams.get("key") ?? "").trim();
-      const kitchenKeys = ["layout", "suppliers", "thresholds", "std"];
+      const kitchenKeys = ["layout", "suppliers", "thresholds", "std", "ravara"];
       const adminReadKeys = ["session", "settings"];
       if (![...kitchenKeys, ...adminReadKeys].includes(key)) {
-        return send(res, 400, { error: "key=layout|suppliers|thresholds|std|session|settings krävs" });
+        return send(res, 400, { error: "key=layout|suppliers|thresholds|std|ravara|session|settings krävs" });
       }
       const cur = async () => {
         const rows = await sql("select value, updated_at from app_config where restaurant_slug=$1 and key = $2", [R, key]);
@@ -1532,6 +1532,32 @@ export async function handleRequest(req, res) {
             auditRetentionDays: Math.round(days),
             pointsEnabled: body.value.pointsEnabled === true,
           };
+        }
+        if (key === "ravara") {
+          if (typeof body.value !== "object" || Array.isArray(body.value)) {
+            return send(res, 400, { error: "ravara: katalogobjekt krävs" });
+          }
+          const norm = {};
+          for (const [name, raw] of Object.entries(body.value)) {
+            const n = String(name || "").trim();
+            if (!n || !raw || typeof raw !== "object") continue;
+            const psRaw = raw.ps;
+            const ps = psRaw == null || psRaw === "" ? null : Number(psRaw);
+            const spkRaw = raw.spk;
+            const spk = spkRaw == null || spkRaw === "" ? null : Number(spkRaw);
+            const gplRaw = raw.gpl;
+            const gpl = gplRaw == null || gplRaw === "" ? null : Number(gplRaw);
+            norm[n] = {
+              b: String(raw.b || "").trim(),
+              lev: String(raw.lev || "").trim(),
+              ps: Number.isFinite(ps) && ps > 0 ? ps : null,
+              pe: String(raw.pe || "").trim(),
+              art: String(raw.art || "").trim(),
+              spk: Number.isFinite(spk) && spk > 0 ? spk : null,
+              gpl: Number.isFinite(gpl) && gpl > 0 ? gpl : null,
+            };
+          }
+          body.value = norm;
         }
         const before = await cur();
         if (body.base !== undefined && before.version !== body.base) return send(res, 409, { error: "Någon annan hann ändra först", key, ...before });
