@@ -954,6 +954,25 @@ export async function handleRequest(req, res) {
       });
     }
 
+    // Own balance for kitchen staff (no Admin PIN). Flag stays off by default in settings.
+    if (url.pathname === "/api/points/me" && req.method === "GET") {
+      if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
+      const enabled = await pointsEnabled(R);
+      const rules = Object.entries(POINTS_RULES).map(([key, v]) => ({ key, points: v.points, reason: v.reason }));
+      if (!enabled) return send(res, 200, { enabled: false, points: 0, rules: [] });
+      const rows = await sql(
+        `select points, updated_at from points_balance
+          where restaurant_slug=$1 and user_id=$2`,
+        [R, a.user.id]
+      );
+      return send(res, 200, {
+        enabled: true,
+        points: rows.length ? Number(rows[0].points) || 0 : 0,
+        updatedAt: rows[0]?.updated_at ?? null,
+        rules,
+      });
+    }
+
     if (url.pathname === "/api/cooks" && req.method === "GET") {
       // Kitchen-facing list of cooks for optional prep assignment (no Admin PIN).
       if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
