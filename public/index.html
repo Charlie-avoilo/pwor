@@ -140,7 +140,10 @@ body.loading main{opacity:.45;pointer-events:none}
 .sech td{font-size:12px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.03em;padding-top:12px;border-bottom:1px solid var(--line,#ddd)}
 .warnnote{color:var(--warn)}
 .calcrow.kolla td{background:var(--warnbg)}
+.calcrow.flagged td{background:#fff7ed}
 .chip.ok{background:#dcfce7;color:var(--ok)}
+.chip.bad{background:#fee2e2;color:#b91c1c}
+.chip.lock{background:#e0e7ff;color:#3730a3}
 .okn{color:var(--ok)}
 .orderexport{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
 .orderexport .btn{width:auto;flex:1 1 140px;min-height:44px;padding:10px 14px;font-size:15px}
@@ -148,6 +151,18 @@ body.loading main{opacity:.45;pointer-events:none}
 .orderprint{display:none}
 .screenqty{display:inline}
 .printqty{display:none}
+.flagchip{display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;background:#fee2e2;color:#b91c1c}
+.flagchip.unit{background:#ffedd5;color:#c2410c}
+.flagchip.pack{background:#fef3c7;color:#92400e}
+.flagchip.lev{background:#fee2e2;color:#b91c1c}
+.lockbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;margin:0 0 10px;border:1px solid #c7d2fe;border-radius:10px;background:#eef2ff}
+.lockbar.livepreview{border-color:#f3d98a;background:var(--warnbg)}
+.lockbar .lockmsg{flex:1 1 220px;font-size:14px;color:#312e81}
+.lockbar.livepreview .lockmsg{color:#78350f}
+.lockbar .lockacts{display:flex;flex-wrap:wrap;gap:8px}
+.lockbar .btn{width:auto;min-height:40px;padding:8px 12px}
+.problemcard{border-color:#fecaca!important;background:#fff7f7}
+.problemcard summary b{color:#b91c1c}
 .linkbtn{display:inline-block;margin:4px 0 0 0;background:none;border:0;color:var(--blue);font-size:12px;text-decoration:underline;cursor:pointer;padding:2px 0;min-height:28px}
 .asgn{margin-top:2px;max-width:100%}
 .asgn select{font:inherit;font-size:12px;min-height:28px;max-width:100%;width:100%;border:1px solid #bbb;border-radius:4px;background:#fff;padding:2px 4px;color:#222}
@@ -559,6 +574,8 @@ let dayOff = parseInt(localStorage.getItem('powr_dayoff')||'1',10);
 const P = {mode:'lokal', snap:{}, timer:null, inflight:false, lastSaved:null, failed:false};
 let STOCK={}, BUF={}, stockDraft=[], stockUnit={}, stockOpen=false, focusStock=null;
 const SK={timer:null,pend:{},bpend:{}};
+/** POWR-28: låst ögonblicksbild av beställningsunderlaget. view='locked'|'live'. */
+const SNAP={day:null, locked:false, locked_at:null, locked_by_email:'', payload:null, flags:{}, view:'locked', loading:false, msg:'', err:''};
 let showOrder = false;
 let sidaNr = 1;
 
@@ -703,7 +720,7 @@ async function loadDay(){
   }catch(e){}
   if(remote){ P.mode='server'; for(const p of prep){ if(remote[p.id]) applyLine(p,remote[p.id]); } }
   else { P.mode='lokal'; try{ const m=JSON.parse(localStorage.getItem(tkey('powr_state')+'_'+dayKey())||'null'); if(m) for(const p of prep){ if(m[p.id]) applyLine(p,m[p.id]); } }catch(e){} }
-  await loadStock(); await loadOrderLog();
+  await loadStock(); await loadOrderLog(); await loadOrderSnapshot();
   if(AUTH.ok) loadCooks();
   P.snap={}; const cur=allStates(); for(const id in cur) P.snap[id]=JSON.stringify(cur[id]);
   loadingDay=false; document.body.classList.remove('loading');
@@ -786,7 +803,7 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
-  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
+  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
   admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
@@ -1258,6 +1275,172 @@ function calcSats(pp=prep){
   return m;
 }
 function calcResult(){ return kalkCalc(calcSats(),{stock:STOCK,buf:BUF}); }
+
+function classifyOrderFlags(res){
+  const missingSupplier=(res.noLev||[]).map(x=>({name:x.name,behov:x.behov||'',flags:x.flags||[]}));
+  const unitProblems=[], packProblems=[];
+  const pushU=(name,flag)=>{ if(!unitProblems.some(p=>p.name===name&&p.flag===flag)) unitProblems.push({name,flag}); };
+  const pushP=(name,flag)=>{ if(!packProblems.some(p=>p.name===name&&p.flag===flag)) packProblems.push({name,flag}); };
+  const scan=(name,flags)=>{
+    (flags||[]).forEach(f=>{
+      const s=String(f);
+      if(/Omräkning saknas|kan inte räknas om|Kan inte avgöra enhet|Enheten |Delrecept|Ungefärlig omräkning|Lager för .+ ej avdraget/i.test(s)) pushU(name,s);
+      else if(/Förpackningsstorlek saknas|Förpackningen \(/i.test(s)) pushP(name,s);
+    });
+  };
+  (res.lines||[]).forEach(l=>scan(l.name,l.flags));
+  (res.noLev||[]).forEach(l=>scan(l.name,l.flags));
+  (res.flagged||[]).forEach(l=>scan(l.name,l.flags));
+  (res.unknown||[]).forEach(n=>pushU(n,'Råvara saknas i Råvaror'));
+  return {
+    missingSupplier, unitProblems, packProblems,
+    counts:{
+      missingSupplier:missingSupplier.length,
+      unit:unitProblems.length,
+      pack:packProblems.length,
+      flagged:(res.flagged||[]).length,
+      unknown:(res.unknown||[]).length
+    }
+  };
+}
+function flagBadges(flags){
+  return (flags||[]).map(f=>{
+    const s=String(f);
+    let kind='lev', label=s;
+    if(/Förpackningsstorlek saknas|Förpackningen \(/i.test(s)){ kind='pack'; label=s; }
+    else if(/Omräkning saknas|kan inte räknas om|Kan inte avgöra enhet|Enheten |Delrecept|Ungefärlig|Råvara saknas|Lager för /i.test(s)){ kind='unit'; label=s; }
+    else if(/leverantör|beställs ej/i.test(s)){ kind='lev'; }
+    return `<span class="flagchip ${kind}" title="${esc(s)}">${esc(label)}</span>`;
+  }).join('');
+}
+function snapLocalKey(day){ return tkey('powr_order_snap')+'_'+(day||dayKey()); }
+function adoptOrderSnapshot(j, day){
+  const d=day||dayKey();
+  SNAP.day=d;
+  SNAP.locked=!!(j&&j.locked);
+  SNAP.locked_at=j&&j.locked_at||null;
+  SNAP.locked_by_email=j&&j.locked_by_email||'';
+  SNAP.payload=j&&j.payload&&typeof j.payload==='object'?j.payload:null;
+  SNAP.flags=j&&j.flags&&typeof j.flags==='object'?j.flags:{};
+  if(!SNAP.locked) SNAP.view='live';
+  else if(SNAP.view!=='live') SNAP.view='locked';
+}
+async function loadOrderSnapshot(){
+  const day=dayKey();
+  SNAP.msg=''; SNAP.err='';
+  if(P.mode==='server'){
+    try{
+      const r=await afetch('api/order-snapshot?day='+encodeURIComponent(day),{cache:'no-store'});
+      if(r.ok){
+        const j=await r.json();
+        adoptOrderSnapshot(j, day);
+        try{ localStorage.setItem(snapLocalKey(day), JSON.stringify({locked:SNAP.locked,locked_at:SNAP.locked_at,locked_by_email:SNAP.locked_by_email,payload:SNAP.payload,flags:SNAP.flags})); }catch(e){}
+        return;
+      }
+    }catch(e){}
+  }
+  try{
+    const raw=localStorage.getItem(snapLocalKey(day));
+    if(raw){ adoptOrderSnapshot(JSON.parse(raw), day); return; }
+  }catch(e){}
+  adoptOrderSnapshot({locked:false,payload:null,flags:{}}, day);
+}
+function buildOrderSnapshotPayload(){
+  const res=calcResult();
+  const flags=classifyOrderFlags(res);
+  const cols=supColumns();
+  const columns=cols.map(([lev,c])=>({
+    lev,
+    calc:c.calc.map(l=>({...l, flags:[...(l.flags||[])], from:[...(l.from||[])], std:l.std?{...l.std}:null})),
+    man:c.man.map(([p])=>({
+      namn:p.namn, sektion:p.sektion||'', kommentar:p.kommentar||'',
+      ravara:(p.bestall&&p.bestall.ravara)||p.namn,
+      forp:(p.bestall&&p.bestall.forp)||'',
+      antal:(p.bestall&&p.bestall.antal)||0,
+      lev:(p.bestall&&p.bestall.lev)||''
+    }))
+  }));
+  return {
+    v:1,
+    day:dayKey(),
+    restaurant:AUTH.restaurant||'',
+    columns, lines:res.lines, noLev:res.noLev, flagged:res.flagged, covered:res.covered, unknown:res.unknown||[],
+    flags
+  };
+}
+function setSnapView(v){ SNAP.view=v==='live'?'live':'locked'; SNAP.msg=''; SNAP.err=''; render(); }
+async function lockOrderSnapshot(force){
+  if(!['admin','chef'].includes(AUTH.role)){ SNAP.err='Bara kökschef eller admin kan låsa underlaget.'; render(); return; }
+  if(SNAP.locked&&!force){
+    if(!confirm('Underlaget är redan låst. Vill du ersätta den låsta ögonblicksbilden med den live-beräkning du ser nu? Den gamla bilden sparas då över.')) return;
+    force=true;
+  }
+  const payload=buildOrderSnapshotPayload();
+  const flags=payload.flags||{};
+  SNAP.loading=true; SNAP.msg=''; SNAP.err=''; render();
+  try{
+    if(P.mode==='server'){
+      const r=await afetch('api/order-snapshot?day='+encodeURIComponent(dayKey()),{
+        method:'PUT', headers:{'content-type':'application/json'},
+        body:JSON.stringify({payload, flags, force:!!force})
+      });
+      const j=await r.json().catch(()=>({}));
+      if(r.status===409){ SNAP.err='Ögonblicksbilden är redan låst. Visa live-beräkning och välj Ersätt låst bild om du vill skriva över.'; SNAP.loading=false; render(); return; }
+      if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+      adoptOrderSnapshot(j, dayKey());
+      SNAP.view='locked';
+      SNAP.msg='Ögonblicksbilden är låst. Preplistan kan ändras utan att den här bilden driftar.';
+    } else {
+      const now=new Date().toISOString();
+      adoptOrderSnapshot({locked:true, locked_at:now, locked_by_email:AUTH.user&&AUTH.user.email||'', payload, flags}, dayKey());
+      SNAP.view='locked';
+      try{ localStorage.setItem(snapLocalKey(dayKey()), JSON.stringify({locked:true,locked_at:now,locked_by_email:SNAP.locked_by_email,payload,flags})); }catch(e){}
+      SNAP.msg='Ögonblicksbilden är låst på den här enheten (ingen databas ansluten).';
+    }
+  }catch(e){
+    SNAP.err='Kunde inte låsa just nu. Försök igen.';
+  }
+  SNAP.loading=false; render();
+}
+async function unlockOrderSnapshot(){
+  if(!['admin','chef'].includes(AUTH.role)){ SNAP.err='Bara kökschef eller admin kan låsa upp.'; render(); return; }
+  if(!confirm('Lås upp underlaget? Den sparade bilden behålls tills du låser om, men live-beräkningen blir standardvyn.')) return;
+  SNAP.loading=true; SNAP.msg=''; SNAP.err=''; render();
+  try{
+    if(P.mode==='server'){
+      const r=await afetch('api/order-snapshot?day='+encodeURIComponent(dayKey()),{method:'DELETE'});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok) throw 0;
+      adoptOrderSnapshot(j, dayKey());
+      SNAP.view='live';
+      SNAP.msg='Upplåst. Live-beräkningen visas. Den sparade bilden finns kvar tills du låser om.';
+      try{ localStorage.setItem(snapLocalKey(dayKey()), JSON.stringify({locked:false,locked_at:j.locked_at||null,locked_by_email:j.locked_by_email||'',payload:j.payload||null,flags:j.flags||{}})); }catch(e){}
+    } else {
+      adoptOrderSnapshot({locked:false, payload:SNAP.payload, flags:SNAP.flags||{}}, dayKey());
+      SNAP.view='live';
+      try{ localStorage.setItem(snapLocalKey(dayKey()), JSON.stringify({locked:false,payload:SNAP.payload,flags:SNAP.flags})); }catch(e){}
+      SNAP.msg='Upplåst på den här enheten.';
+    }
+  }catch(e){ SNAP.err='Kunde inte låsa upp just nu.'; }
+  SNAP.loading=false; render();
+}
+function snapTimeLabel(iso){
+  if(!iso) return '';
+  try{
+    return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',dateStyle:'short',timeStyle:'short'}).format(new Date(iso));
+  }catch(e){ return String(iso); }
+}
+function orderProblemNotes(res, flags){
+  const f=flags||classifyOrderFlags(res);
+  const items=[];
+  if(f.counts.missingSupplier) items.push(`<div><span class="flagchip lev">Saknad leverantör</span> <b>${f.counts.missingSupplier} råvar${f.counts.missingSupplier===1?'a':'or'} utan leverantör i Råvaror</b> — ingår inte i beställningen: ${f.missingSupplier.map(x=>esc(x.name)+(x.behov?' '+esc(x.behov):'')).join(', ')}.</div>`);
+  if(f.counts.unit) items.push(`<div><span class="flagchip unit">Enhetsproblem</span> <b>${f.counts.unit} omräkningsproblem</b> — rätta enhet/utbyte i recept eller Råvaror innan du beställer: ${[...new Set(f.unitProblems.map(x=>x.name))].map(esc).join(', ')}.</div>`);
+  if(f.counts.pack) items.push(`<div><span class="flagchip pack">Förpackning</span> <b>${f.counts.pack} förpackningsproblem</b> — saknad eller omöjlig förpackningsstorlek: ${[...new Set(f.packProblems.map(x=>x.name))].map(esc).join(', ')}.</div>`);
+  if((res.flagged||[]).length) items.push(`<div><b>Mängd saknas i receptet, ej med i behovet:</b> ${res.flagged.map(x=>esc(x.name)).join(', ')}.</div>`);
+  if((res.unknown||[]).length) items.push(`<div><span class="flagchip unit">Okänd råvara</span> ${res.unknown.map(esc).join(', ')} finns i recept men saknas i Råvaror.</div>`);
+  if((res.covered||[]).length) items.push(`<div><b>Täcks av lager, ingen beställning:</b> ${res.covered.map(x=>esc(x.name)+' (lager '+esc(x.lager)+')').join(', ')}.</div>`);
+  return items;
+}
 function stockNames(){ return [...new Set([...Object.keys(STOCK),...Object.keys(BUF),...stockDraft])].sort((a,b)=>a.localeCompare(b,'sv')); }
 function addStockRow(v,keep){
   const n=ravKey(v), t=document.getElementById('stocktoast');
@@ -1318,21 +1501,31 @@ function stdSummary(calc){
   return parts.length?'Mot standardbeställning (gräns '+Math.round(DATA.kalk.dev*100)+' %): '+parts.join(', '):'';
 }
 function orderText(){
+  const showingLocked=SNAP.locked&&SNAP.view==='locked'&&SNAP.payload&&SNAP.payload.v;
   const rest=AUTH.restaurant||'';
   let t=`Beställningsunderlag — ${dateLabel()}${rest?' · '+rest:''}\n(PWOR skickar ingen order — kopiera, skriv ut eller dela och beställ själv)\n`;
-  const cols=supColumns(), res=calcResult();
+  if(showingLocked) t+='LÅST ÖGONBLICKSBILD'+(SNAP.locked_at?' · '+snapTimeLabel(SNAP.locked_at):'')+'\n';
+  let cols, res, flags;
+  if(showingLocked){ const packed=orderViewFromPayload(SNAP.payload); cols=packed.cols; res=packed.res; flags=packed.flags; }
+  else { cols=supColumns(); res=calcResult(); flags=classifyOrderFlags(res); }
   if(!cols.length) return t+'\nInga rader än.\n';
   cols.forEach(([s,c])=>{
     const sp=SUP[s]||{};
-    t+= s===NOLEV ? `\n${s.toUpperCase()} - välj leverantör själv\n` : !SUP[s] ? `\n${s.toUpperCase()}\n` : `\n${s.toUpperCase()}${[sp.via,sp.kontakt].filter(Boolean).length?' - '+[sp.via,sp.kontakt].filter(Boolean).join(', '):''}${sp.senast?', beställ senast '+sp.senast+' dagen före leverans':''}\n`;
+    t+= s===NOLEV ? `\n${s.toUpperCase()} - Saknad leverantör, välj själv\n` : !SUP[s] ? `\n${s.toUpperCase()}\n` : `\n${s.toUpperCase()}${[sp.via,sp.kontakt].filter(Boolean).length?' - '+[sp.via,sp.kontakt].filter(Boolean).join(', '):''}${sp.senast?', beställ senast '+sp.senast+' dagen före leverans':''}\n`;
     const main=c.calc.filter(l=>!l.kolla), kolla=c.calc.filter(l=>l.kolla);
     const ss=stdSummary(c.calc); if(ss) t+=ss+'\n';
     if(main.length) t+='Beräknat från recept:\n';
-    main.forEach(l=>{ t+=`- ${calcLineText(l)}\n`; });
-    if(c.man.length){ t+='Egna rader från preplistan:\n'; c.man.forEach(([p])=>{ t+=`- ${p.bestall.ravara}: ${p.bestall.antal>0?p.bestall.antal+' × ':'antal ej angivet, '}${p.bestall.forp||'förpackning ej angiven'}${p.kommentar?' ('+p.kommentar+')':''}\n`; }); }
+    main.forEach(l=>{ t+=`- ${calcLineText(l)}${(l.flags||[]).length?' ['+l.flags.join('; ')+']':''}\n`; });
+    if(c.man.length){ t+='Egna rader från preplistan:\n'; c.man.forEach((entry)=>{
+      const p=Array.isArray(entry)?entry[0]:entry; const b=p.bestall||p;
+      t+=`- ${b.ravara||p.namn}: ${b.antal>0?b.antal+' × ':'antal ej angivet, '}${b.forp||'förpackning ej angiven'}${p.kommentar?' ('+p.kommentar+')':''}\n`;
+    }); }
     if(kolla.length){ t+='Kolla lager först (behovet är under '+Math.round(DATA.kalk.thresh*100)+' % av förpackningen):\n'; kolla.forEach(l=>{ t+=`- ${calcLineText(l)}, ${l.cov} % av beställd mängd\n`; }); }
   });
-  if(res.noLev.length) t+='\nBehov utan leverantör i Råvaror (ingår inte i beställningen): '+res.noLev.map(x=>x.name+(x.behov?' '+x.behov:'')).join(', ')+'\n';
+  if(flags.counts&&flags.counts.missingSupplier) t+='\nSaknad leverantör (ingår inte): '+flags.missingSupplier.map(x=>x.name+(x.behov?' '+x.behov:'')).join(', ')+'\n';
+  else if(res.noLev.length) t+='\nBehov utan leverantör i Råvaror (ingår inte i beställningen): '+res.noLev.map(x=>x.name+(x.behov?' '+x.behov:'')).join(', ')+'\n';
+  if(flags.counts&&flags.counts.unit) t+='Enhetsproblem: '+[...new Set(flags.unitProblems.map(x=>x.name+': '+x.flag))].join('; ')+'\n';
+  if(flags.counts&&flags.counts.pack) t+='Förpackningsproblem: '+[...new Set(flags.packProblems.map(x=>x.name+': '+x.flag))].join('; ')+'\n';
   if(res.flagged.length) t+='Mängd saknas i recepten (ej med i behovet): '+res.flagged.map(x=>x.name).join(', ')+'\n';
   if(res.covered.length) t+='Täcks av lager (ingen beställning): '+res.covered.map(x=>x.name+' (lager '+x.lager+')').join(', ')+'\n';
   return t;
@@ -1343,7 +1536,9 @@ function orderExportName(ext){
   return `pwor-bestallning-${slug}-${day}.${ext}`;
 }
 function orderCsv(){
-  const cols=supColumns(), rows=[['Leverantör','Typ','Produkt','Antal','Enhet','Förpackning','Kommentar','Flagga']];
+  const showingLocked=SNAP.locked&&SNAP.view==='locked'&&SNAP.payload&&SNAP.payload.v;
+  const cols=showingLocked?orderViewFromPayload(SNAP.payload).cols:supColumns();
+  const rows=[['Leverantör','Typ','Produkt','Antal','Enhet','Förpackning','Kommentar','Flagga']];
   cols.forEach(([s,c])=>{
     c.calc.filter(l=>!l.kolla).forEach(l=>{
       rows.push([s,'Beräknat',l.name,l.antal,l.enhet,l.forp||l.enhet,'',l.std&&l.std.txt?l.std.txt:'']);
@@ -1515,31 +1710,43 @@ function printOrder(){
   orderToast('Utskriftsvy per leverantör (svartvitt). Välj skrivare eller Spara som PDF — PWOR skickar ingen order.');
   setTimeout(()=>window.print(),50);
 }
-function orderRow(p,i,dup){
-  const antal=p.bestall.antal||'';
-  return `<tr><td><b class="pn">${esc(p.bestall.ravara)}</b><span class="note">${esc(p.bestall.forp||'förpackning ej angiven')} · ${esc(p.sektion||'')}${dup?' · finns också som beräknad rad':''}</span>${p.kommentar?`<span class="note">Kommentar: ${esc(p.kommentar)}</span>`:''}</td>
-    <td class="r"><span class="screenqty"><input type="number" min="0" step="1" value="${antal}" placeholder="antal" style="width:62px;min-height:36px;padding:2px 4px" onchange="updPack(${i},this.value)" aria-label="Antal förpackningar ${esc(p.bestall.ravara)}"> ×</span><span class="printqty">${antal!==''?esc(String(antal))+' ×':'antal ej angivet'}</span></td></tr>`;
+function orderRow(p,i,dup,readOnly){
+  const b=p.bestall||p;
+  const ravara=b.ravara||p.namn||'';
+  const forp=b.forp||'';
+  const antal=b.antal||'';
+  const sektion=p.sektion||'';
+  const kommentar=p.kommentar||'';
+  const qty=readOnly
+    ? `<span>${antal!==''?esc(String(antal))+' ×':'antal ej angivet'}</span>`
+    : `<span class="screenqty"><input type="number" min="0" step="1" value="${antal}" placeholder="antal" style="width:62px;min-height:36px;padding:2px 4px" onchange="updPack(${i},this.value)" aria-label="Antal förpackningar ${esc(ravara)}"> ×</span><span class="printqty">${antal!==''?esc(String(antal))+' ×':'antal ej angivet'}</span>`;
+  return `<tr><td><b class="pn">${esc(ravara)}</b><span class="note">${esc(forp||'förpackning ej angiven')} · ${esc(sektion)}${dup?' · finns också som beräknad rad':''}</span>${kommentar?`<span class="note">Kommentar: ${esc(kommentar)}</span>`:''}</td>
+    <td class="r">${qty}</td></tr>`;
 }
 function stdChip(l){
-  const s=l.std.status;
+  const s=l.std&&l.std.status;
   if(s==='nara') return `<span class="chip ok" title="Standard ${esc(l.std.std)}">Nära standard</span>`;
   if(s==='mer') return `<span class="chip more" title="Standard ${esc(l.std.std)}">Mer än standard</span>`;
   if(s==='mindre') return `<span class="chip warn" title="Standard ${esc(l.std.std)}">Mindre än standard</span>`;
   return '';
 }
-function calcRow(l){
+function calcRow(l,readOnly){
   const adj=(l.lager||l.buf)?` (brutto ${l.brutto}${l.buf?' + buffert '+l.buf+' %':''}${l.lager?' - lager '+l.lager:''})`:'';
-  const note=[`behov ${l.behov}${adj}`,'från '+l.from.join(', '),l.art?'art '+l.art:''].filter(Boolean).join(' · ');
-  const fl=l.flags.length?`<span class="note warnnote">${l.flags.map(esc).join(' · ')}</span>`:'';
+  const from=Array.isArray(l.from)?l.from:[];
+  const note=[`behov ${l.behov}${adj}`,from.length?'från '+from.join(', '):'',l.art?'art '+l.art:''].filter(Boolean).join(' · ');
+  const flags=l.flags||[];
+  const fl=flags.length?`<div class="noprint" style="margin-top:4px">${flagBadges(flags)}</div><span class="note warnnote">${flags.map(esc).join(' · ')}</span>`:'';
   const kl=l.kolla?`<span class="chip warn">Kolla lager först</span><span class="note warnnote">Behovet är ${l.cov} % av beställd mängd.</span>`:'';
-  const sc=stdChip(l), known=l.std.status==='nara'||l.std.status==='mer'||l.std.status==='mindre';
-  const sd=known?`<span class="note">Standard ${esc(l.std.std)}: ${esc(l.std.txt)}</span>`:`<span class="note">${esc(l.std.txt)}</span>`;
-  return `<tr class="calcrow ${l.kolla?'kolla':''}"><td><b class="pn">${esc(l.name)}</b><span class="note">${esc(note)}</span>${fl}${kl}${sd}<button class="linkbtn noprint" onclick="addStockRow('${jsq(l.name)}')">Lager/buffert</button></td><td class="r"><b class="qty">${esc(l.antal+' '+l.enhet)}</b>${sc?`<div>${sc}</div>`:''}</td></tr>`;
+  const sc=stdChip(l), st=l.std||{status:'ingen',txt:'',std:''};
+  const known=st.status==='nara'||st.status==='mer'||st.status==='mindre';
+  const sd=known?`<span class="note">Standard ${esc(st.std)}: ${esc(st.txt)}</span>`:(st.txt?`<span class="note">${esc(st.txt)}</span>`:'');
+  const stockBtn=readOnly?'':`<button class="linkbtn noprint" onclick="addStockRow('${jsq(l.name)}')">Lager/buffert</button>`;
+  return `<tr class="calcrow ${l.kolla?'kolla':''}${flags.length?' flagged':''}"><td><b class="pn">${esc(l.name)}</b><span class="note">${esc(note)}</span>${fl}${kl}${sd}${stockBtn}</td><td class="r"><b class="qty">${esc(l.antal+' '+l.enhet)}</b>${sc?`<div>${sc}</div>`:''}</td></tr>`;
 }
-function supColumn(s,c){
+function supColumn(s,c,readOnly){
   const sp=SUP[s]||{};
   const head = s===NOLEV
-    ? `<div class="meta warnnote">Raden saknar leverantör. Välj leverantör själv, eller ställ in standard i Admin.</div>`
+    ? `<div class="meta warnnote"><span class="flagchip lev">Saknad leverantör</span> Raden saknar leverantör. Välj leverantör själv, eller ställ in standard i Admin.</div>`
     : !SUP[s] ? `<div class="meta">Egen leverantör</div>`
     : `<div class="meta">${esc(sp.via||'')}${sp.via&&sp.kontakt?': ':''}${esc(sp.kontakt||'')}${sp.dagar?' · leverans '+esc(sp.dagar):''}</div>${sp.senast?`<div><span class="cut">Beställ senast ${esc(sp.senast)}</span> <span class="hint">dagen före leverans</span></div>`:''}`;
   const n=colCount(c), ss=stdSummary(c.calc);
@@ -1547,30 +1754,82 @@ function supColumn(s,c){
   const names=new Set(c.calc.map(l=>l.name));
   const sec=(txt)=>`<tr class="sech"><td colspan="2">${txt}</td></tr>`;
   let rows='';
-  if(main.length) rows+=sec('Beräknat från recept')+main.map(calcRow).join('');
-  if(c.man.length) rows+=sec('Egna rader från preplistan')+c.man.map(([p,i])=>orderRow(p,i,names.has(p.bestall.ravara))).join('');
-  if(kolla.length) rows+=sec('Kolla lager först (under '+Math.round(DATA.kalk.thresh*100)+' % av förpackningen)')+kolla.map(calcRow).join('');
-  const cnt=`<span class="chip">${n} ${n===1?'rad':'rader'}</span>${kolla.length?`<span class="chip warn">${kolla.length} kolla lager</span>`:''}`;
-  return `<section class="card sup supcol"><h3>${esc(s)}</h3><div class="supchips">${cnt}</div>${head}${ss?`<div class="hint" style="margin-top:6px">${esc(ss)}</div>`:''}
+  if(main.length) rows+=sec('Beräknat från recept')+main.map(l=>calcRow(l,readOnly)).join('');
+  if(c.man.length) rows+=sec('Egna rader från preplistan')+c.man.map((entry)=>{
+    if(Array.isArray(entry)){ const [p,i]=entry; return orderRow(p,i,names.has((p.bestall&&p.bestall.ravara)||p.namn),readOnly); }
+    return orderRow(entry,-1,names.has(entry.ravara),true);
+  }).join('');
+  if(kolla.length) rows+=sec('Kolla lager först (under '+Math.round(DATA.kalk.thresh*100)+' % av förpackningen)')+kolla.map(l=>calcRow(l,readOnly)).join('');
+  const nFlag=c.calc.filter(l=>(l.flags||[]).length).length;
+  const cnt=`<span class="chip">${n} ${n===1?'rad':'rader'}</span>${kolla.length?`<span class="chip warn">${kolla.length} kolla lager</span>`:''}${nFlag?`<span class="chip bad">${nFlag} flaggade</span>`:''}${s===NOLEV?`<span class="chip bad">saknar leverantör</span>`:''}`;
+  return `<section class="card sup supcol${s===NOLEV?' problemcard':''}"><h3>${esc(s)}</h3><div class="supchips">${cnt}</div>${head}${ss?`<div class="hint" style="margin-top:6px">${esc(ss)}</div>`:''}
     <table style="margin-top:8px"><tr><th>Produkt</th><th>Antal</th></tr>${rows}</table></section>`;
 }
+function lockBarHtml(showingLocked){
+  const canLock=['admin','chef'].includes(AUTH.role);
+  const when=snapTimeLabel(SNAP.locked_at);
+  const who=SNAP.locked_by_email?esc(SNAP.locked_by_email):'kökschef/admin';
+  let msg, acts='', cls='lockbar noprint';
+  if(SNAP.locked&&showingLocked){
+    msg=`<span class="chip lock">Låst</span> <b class="lockmsg">Ögonblicksbild från ${esc(when||'—')} (${who}). Mängder och gruppering ändras inte om preplistan uppdateras.</b>`;
+    acts=`<button type="button" class="btn sec" onclick="setSnapView('live')" ${SNAP.loading?'disabled':''}>Visa live-beräkning</button>`;
+    if(canLock) acts+=`<button type="button" class="btn sec" onclick="unlockOrderSnapshot()" ${SNAP.loading?'disabled':''}>Lås upp</button>`;
+  } else if(SNAP.locked&&!showingLocked){
+    cls+=' livepreview';
+    msg=`<span class="chip warn">Live-förhandsvisning</span> <b class="lockmsg">Ny beräkning från preplistan — den låsta bilden skrivs inte över förrän du väljer Ersätt.</b>`;
+    acts=`<button type="button" class="btn sec" onclick="setSnapView('locked')" ${SNAP.loading?'disabled':''}>Tillbaka till låst bild</button>`;
+    if(canLock) acts+=`<button type="button" class="btn" onclick="lockOrderSnapshot(true)" ${SNAP.loading?'disabled':''}>Ersätt låst bild</button><button type="button" class="btn sec" onclick="unlockOrderSnapshot()" ${SNAP.loading?'disabled':''}>Lås upp</button>`;
+  } else {
+    msg=`<b class="lockmsg">Ingen låst ögonblicksbild. Lås innan du ringer/mejlar så underlaget inte driftar mitt i beställningen.</b>`;
+    if(canLock) acts=`<button type="button" class="btn" onclick="lockOrderSnapshot(false)" ${SNAP.loading?'disabled':''}>Lås ögonblicksbild</button>`;
+  }
+  const status=(SNAP.msg||SNAP.err)?`<div class="hint noprint" style="margin:0 0 8px;color:${SNAP.err?'#b91c1c':'#166534'}">${esc(SNAP.err||SNAP.msg)}</div>`:'';
+  return `${status}<div class="${cls}" role="status"><div class="lockmsg">${msg}</div><div class="lockacts">${acts}</div></div>`;
+}
+function orderViewFromPayload(payload){
+  const cols=(payload.columns||[]).map(c=>[c.lev,{calc:c.calc||[],man:c.man||[]}]);
+  const res={
+    lines:payload.lines||[],
+    noLev:payload.noLev||[],
+    flagged:payload.flagged||[],
+    covered:payload.covered||[],
+    unknown:payload.unknown||[],
+    stock:{}
+  };
+  const flags=payload.flags||classifyOrderFlags(res);
+  return {cols,res,flags};
+}
 function orderView(){
-  const cols=supColumns(), res=calcResult(); const m=cols.reduce((n,[,c])=>n+colCount(c),0);
+  const showingLocked=SNAP.locked&&SNAP.view==='locked'&&SNAP.payload&&SNAP.payload.v;
+  let cols, res, flags, readOnly=false;
+  if(showingLocked){
+    const packed=orderViewFromPayload(SNAP.payload);
+    cols=packed.cols; res=packed.res; flags=packed.flags; readOnly=true;
+  } else {
+    cols=supColumns(); res=calcResult(); flags=classifyOrderFlags(res);
+  }
+  const m=cols.reduce((n,[,c])=>n+colCount(c),0);
   const nc=cols.reduce((n,[,c])=>n+c.calc.length,0), nm=m-nc;
-  const nk=res.lines.filter(l=>l.kolla).length, nd=res.lines.filter(l=>l.std.status==='mer'||l.std.status==='mindre').length;
-  const body = cols.length ? `<div class="supcols">${cols.map(([s,c])=>supColumn(s,c)).join('')}</div>`
+  const nk=(res.lines||[]).filter(l=>l.kolla).length, nd=(res.lines||[]).filter(l=>l.std&&(l.std.status==='mer'||l.std.status==='mindre')).length;
+  const body = cols.length ? `<div class="supcols">${cols.map(([s,c])=>supColumn(s,c,readOnly)).join('')}</div>`
     : `<div class="card"><b>Underlaget är tomt.</b> Gå tillbaka till Preplistan och ange X (och satser på en receptrad), eller lägg till en vara nedan. Varje leverantör får en egen kolumn här.</div>`;
-  const pend=prep.map((p,i)=>[p,i]).filter(([p])=>p.typ==='produkt'&&p.x&&!p.bestall);
-  const noteItems=[];
-  if(res.noLev.length) noteItems.push(`<div><b>Behov utan leverantör i Råvaror, ingår inte:</b> ${res.noLev.map(x=>esc(x.name)+(x.behov?' '+esc(x.behov):'')).join(', ')}.</div>`);
-  if(res.flagged.length) noteItems.push(`<div><b>Mängd saknas i receptet, ej med i behovet:</b> ${res.flagged.map(x=>esc(x.name)).join(', ')}.</div>`);
-  if(res.covered.length) noteItems.push(`<div><b>Täcks av lager, ingen beställning:</b> ${res.covered.map(x=>esc(x.name)+' (lager '+esc(x.lager)+')').join(', ')}.</div>`);
+  const pend=readOnly?[]:prep.map((p,i)=>[p,i]).filter(([p])=>p.typ==='produkt'&&p.x&&!p.bestall);
+  const noteItems=orderProblemNotes(res, flags);
   if(pend.length) noteItems.push(`<div class="noprint"><b>X men ingen beställning:</b> ${pend.map(([p,i])=>`<button class="btn sec" style="min-height:32px;padding:2px 9px;margin:2px 4px 2px 0" onclick="toggleBest(${i},true)">+ ${esc(p.namn)}</button>`).join('')}</div>`);
-  const addable=prep.map((p,i)=>[p,i]).filter(([p])=>p.typ==='produkt'&&!p.x&&canOrder(p));
+  const addable=readOnly?[]:prep.map((p,i)=>[p,i]).filter(([p])=>p.typ==='produkt'&&!p.x&&canOrder(p));
   const addHtml=addable.length?`<div class="card noprint"><b>Lägg till vara att beställa idag</b><div class="admadd" style="padding:8px 0 0"><select id="ordadd" aria-label="Lägg till vara" onchange="orderAdd(this.value)"><option value="">Välj produkt</option>${addable.map(([p,i])=>`<option value="${i}">${esc(p.namn)}</option>`).join('')}</select><span class="hint">Markeras också med X på preplistan.</span></div></div>`:'';
-  const noteHtml = noteItems.length ? `<details class="card" open style="border-color:#f3d98a"><summary><b>Att kolla innan du beställer (${noteItems.length})</b></summary><div style="margin-top:8px;display:grid;gap:6px">${noteItems.join('')}</div></details>` : '';
+  const problemOpen=flags.counts&&(flags.counts.missingSupplier||flags.counts.unit||flags.counts.pack||flags.counts.flagged||flags.counts.unknown);
+  const noteHtml = noteItems.length ? `<details class="card ${problemOpen?'problemcard':''}" open style="border-color:${problemOpen?'#fecaca':'#f3d98a'}"><summary><b>Att kolla innan du beställer (${noteItems.length})</b>${problemOpen?` <span class="chip bad">problem</span>`:''}</summary><div style="margin-top:8px;display:grid;gap:6px">${noteItems.join('')}</div></details>` : '';
+  const flagChips=[
+    flags.counts&&flags.counts.missingSupplier?`<span class="chip bad">${flags.counts.missingSupplier} saknar leverantör</span>`:'',
+    flags.counts&&flags.counts.unit?`<span class="chip bad">${flags.counts.unit} enhetsproblem</span>`:'',
+    flags.counts&&flags.counts.pack?`<span class="chip warn">${flags.counts.pack} förpackningsproblem</span>`:'',
+    SNAP.locked&&showingLocked?`<span class="chip lock">låst bild</span>`:'',
+    SNAP.locked&&!showingLocked?`<span class="chip warn">live-förhandsvisning</span>`:''
+  ].filter(Boolean).join('');
   return `<div class="sumstrip"><div><h2 style="margin:0">Beställningsunderlag</h2><span class="hint">för ${esc(dateLabel())}</span></div>
-    <div class="supchips"><span class="chip">${nc} beräknade</span><span class="chip">${nm} egna</span>${nk?`<span class="chip warn">${nk} kolla lager först</span>`:''}${nd?`<span class="chip more">${nd} avviker från standard</span>`:''}</div></div>
+    <div class="supchips"><span class="chip">${nc} beräknade</span><span class="chip">${nm} egna</span>${nk?`<span class="chip warn">${nk} kolla lager först</span>`:''}${nd?`<span class="chip more">${nd} avviker från standard</span>`:''}${flagChips}</div></div>
+  ${lockBarHtml(showingLocked)}
   <div class="orderprint" aria-hidden="true"><h1>PWOR · Beställningsunderlag</h1><div>${esc(dateLabel())}${AUTH.restaurant?' · '+esc(AUTH.restaurant):''}</div><div>PWOR skickar ingen order — ring, mejla eller lägg i portal själv.</div></div>
   <div class="actions noprint orderexport">
     <button type="button" class="btn" onclick="copyOrderText()">Kopiera text</button>
@@ -1581,12 +1840,12 @@ function orderView(){
     <button type="button" class="btn sec" onclick="setTab('lista')">Tillbaka till preplistan</button>
   </div>
   <div id="toast" class="hint noprint" style="min-height:18px" role="status">PWOR skickar ingen order. Kopiera, CSV, PDF eller utskrift — beställ själv i portal, mejl eller telefon.</div>
-  <div class="legend2 noprint"><span class="chip warn">Kolla lager först</span> behovet är under ${Math.round(DATA.kalk.thresh*100)} % av förpackningen, titta på hyllan innan du beställer. <span class="chip ok">Nära standard</span><span class="chip more">Mer än standard</span><span class="chip warn">Mindre än standard</span> jämför med Standardbeställning (gräns ${Math.round(DATA.kalk.dev*100)} %).</div>
+  <div class="legend2 noprint"><span class="chip warn">Kolla lager först</span> behovet är under ${Math.round(DATA.kalk.thresh*100)} % av förpackningen, titta på hyllan innan du beställer. <span class="flagchip lev">Saknad leverantör</span> <span class="flagchip unit">Enhetsproblem</span> <span class="flagchip pack">Förpackning</span> måste rättas innan listan används. <span class="chip ok">Nära standard</span><span class="chip more">Mer än standard</span><span class="chip warn">Mindre än standard</span> jämför med Standardbeställning (gräns ${Math.round(DATA.kalk.dev*100)} %).</div>
   ${noteHtml}
   ${addHtml}
-  ${stockCard(res)}
+  ${readOnly?'':stockCard(res)}
   ${body}
-  <details class="card noprint"><summary><b>Så räknas underlaget</b> <span class="hint">PWOR skickar ingen order</span></summary><p class="hint" style="margin:8px 0 0">Beräknade rader räknas från satserna du angett: receptmängder, enhetsomräkning och avrundning uppåt till hela förpackningar enligt Råvaror, efter lager och buffert, och jämfört mot Standardbeställning. Egna rader är varor du lägger till här, eller produkter med X som Admin ställt in att beställas som standard.</p></details>`;
+  <details class="card noprint"><summary><b>Så räknas underlaget</b> <span class="hint">PWOR skickar ingen order</span></summary><p class="hint" style="margin:8px 0 0">Beräknade rader räknas från satserna du angett: receptmängder, enhetsomräkning och avrundning uppåt till hela förpackningar enligt Råvaror, efter lager och buffert, och jämfört mot Standardbeställning. Egna rader är varor du lägger till här, eller produkter med X som Admin ställt in att beställas som standard. En låst ögonblicksbild behåller mängder och gruppering även om preplistan ändras; visa live-beräkning för att jämföra utan att skriva över den låsta bilden.</p></details>`;
 }
 
 let cookFull=false;
