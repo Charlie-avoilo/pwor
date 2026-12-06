@@ -215,6 +215,12 @@ body[data-role=admin] .rolebar{border-left-color:#1d4ed8;background:#eef3ff}
 .howto{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13px;color:#444;margin:8px 2px 10px}
 .howto .k{display:inline-block;min-width:26px;text-align:center;border:1.5px solid #b91c1c;border-radius:4px;color:#b91c1c;padding:0 5px;margin-right:4px;background:#fff1f1}
 .howto a{margin-left:auto;color:#1d4ed8}
+.typdag{margin:0 0 12px}
+.typdag .tplrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.typdag select,.typdag input[type=text]{min-height:44px;padding:8px 10px;border:1px solid #cfc9bf;border-radius:10px;font:inherit;background:#fff;flex:1 1 160px;min-width:140px}
+.typdag .btn{width:auto;min-height:44px;padding:10px 14px}
+.typdag .tplmsg{min-height:20px;margin-top:6px;font-size:13px;color:var(--mut)}
+.typdag .tplmsg.err{color:#b91c1c;font-weight:600}
 .dock{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:2px solid #111;box-shadow:0 -4px 14px rgba(0,0,0,.12);z-index:20;padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
 .dockin{max-width:1040px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between}
 .docktx{display:flex;flex-direction:column;font-size:13px;color:#555;line-height:1.25}
@@ -576,6 +582,8 @@ let STOCK={}, BUF={}, stockDraft=[], stockUnit={}, stockOpen=false, focusStock=n
 const SK={timer:null,pend:{},bpend:{}};
 /** POWR-28: låst ögonblicksbild av beställningsunderlaget. view='locked'|'live'. */
 const SNAP={day:null, locked:false, locked_at:null, locked_by_email:'', payload:null, flags:{}, view:'locked', loading:false, msg:'', err:''};
+/** POWR-33: namngivna typdagsmallar (X + satser) per restaurang. */
+const TPL={list:[], selected:'', namn:'', msg:'', err:'', loading:false};
 let showOrder = false;
 let sidaNr = 1;
 
@@ -720,7 +728,7 @@ async function loadDay(){
   }catch(e){}
   if(remote){ P.mode='server'; for(const p of prep){ if(remote[p.id]) applyLine(p,remote[p.id]); } }
   else { P.mode='lokal'; try{ const m=JSON.parse(localStorage.getItem(tkey('powr_state')+'_'+dayKey())||'null'); if(m) for(const p of prep){ if(m[p.id]) applyLine(p,m[p.id]); } }catch(e){} }
-  await loadStock(); await loadOrderLog(); await loadOrderSnapshot();
+  await loadStock(); await loadOrderLog(); await loadOrderSnapshot(); await loadTypdagar();
   if(AUTH.ok) loadCooks();
   P.snap={}; const cur=allStates(); for(const id in cur) P.snap[id]=JSON.stringify(cur[id]);
   loadingDay=false; document.body.classList.remove('loading');
@@ -803,7 +811,7 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
-  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
+  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
   admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
@@ -983,8 +991,100 @@ function sugBanner(){
   const n=SUG.pendingCount;
   return `<div class="sugbanner noprint" role="status"><b>${n} öppna förslag</b> till imorgon från kockar — ingen e-post/push, kolla fliken Förslag.<button type="button" class="lnk" onclick="setTab('forslag')">Öppna Förslag</button></div>`;
 }
+function dayHasChefTyped(){
+  // Admin «Satser brukar vara» (_pre) räknas inte som chef-ifyllt.
+  return prep.some(p=>p.x||(p.sats>0&&!p._pre)||(p.gor&&String(p.gor).trim()));
+}
+function typdagCard(){
+  if(P.mode!=='server'){
+    return `<div class="card typdag noprint"><b>Typdagar</b><p class="hint" style="margin:6px 0 0">Kräver databas (publicerad app) för att spara mallar per restaurang.</p></div>`;
+  }
+  const opts=['<option value="">Välj mall…</option>'].concat((TPL.list||[]).map(t=>{
+    const sel=String(TPL.selected)===String(t.id)?'selected':'';
+    return `<option value="${t.id}" ${sel}>${esc(t.namn)} (${t.lineCount} rader)</option>`;
+  })).join('');
+  const msgCls=TPL.err?'err':'';
+  const msg=TPL.err||TPL.msg||'';
+  return `<div class="card typdag noprint"><b>Typdagar</b>
+    <div class="hint" style="margin:4px 0 0">Spara dagens X och satser som mall (t.ex. Fredag eller Brunch). Fyll en <b>tom</b> dag från mall — redan ifyllda satser skrivs inte över utan bekräftelse (samma princip som Admin «Satser brukar vara»).</div>
+    <div class="tplrow">
+      <select id="tplSel" aria-label="Välj typdagsmall" onchange="TPL.selected=this.value;TPL.err='';TPL.msg='';">${opts}</select>
+      <button type="button" class="btn" onclick="applyTypdag()">Fyll dagen från mall</button>
+      <button type="button" class="btn sec" onclick="deleteTypdag()">Ta bort mall</button>
+    </div>
+    <div class="tplrow">
+      <input type="text" id="tplNamn" value="${esc(TPL.namn||'')}" placeholder="Namn, t.ex. Fredag" maxlength="80" aria-label="Namn på typdagsmall" oninput="TPL.namn=this.value">
+      <button type="button" class="btn sec" onclick="saveTypdag()">Spara dagens lista som mall</button>
+    </div>
+    <div class="tplmsg ${msgCls}" role="status">${esc(msg)}</div>
+  </div>`;
+}
+async function loadTypdagar(){
+  if(P.mode!=='server'||!['admin','chef'].includes(AUTH.role)){ TPL.list=[]; return; }
+  TPL.loading=true;
+  try{
+    const r=await afetch('api/day-templates',{cache:'no-store'});
+    if(r.ok){ const j=await r.json(); TPL.list=j.templates||[]; if(TPL.selected && !TPL.list.some(t=>String(t.id)===String(TPL.selected))) TPL.selected=''; }
+  }catch(e){}
+  TPL.loading=false;
+}
+async function saveTypdag(){
+  TPL.err=''; TPL.msg='';
+  const namn=String((document.getElementById('tplNamn')||{}).value||TPL.namn||'').trim();
+  TPL.namn=namn;
+  if(!namn){ TPL.err='Ange ett namn på mallen.'; render(); return; }
+  if(!dayHasChefTyped()){ TPL.err='Inga X/satser att spara. Fyll i preplistan först.'; render(); return; }
+  try{
+    let r=await afetch('api/day-templates',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({namn,fromDay:dayKey()})});
+    if(r.status===409){
+      if(!confirm('En mall heter redan «'+namn+'». Vill du ersätta den med dagens lista?')){ TPL.msg='Sparning avbruten.'; render(); return; }
+      r=await afetch('api/day-templates',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({namn,fromDay:dayKey(),force:true})});
+    }
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){ TPL.err=j.error||'Kunde inte spara mallen.'; render(); return; }
+    TPL.selected=String(j.id||''); TPL.msg='Mallen «'+namn+'» sparad ('+(j.lines||0)+' rader).';
+    await loadTypdagar(); render();
+  }catch(e){ TPL.err='Kunde inte spara mallen just nu.'; render(); }
+}
+async function applyTypdag(){
+  TPL.err=''; TPL.msg='';
+  const id=Number(TPL.selected||(document.getElementById('tplSel')||{}).value);
+  if(!(id>0)){ TPL.err='Välj en mall först.'; render(); return; }
+  const force=dayHasChefTyped();
+  if(force){
+    if(!confirm('Dagen har redan ifyllda X/satser. Vill du skriva över dem med mallen? (Admin «Satser brukar vara» fyller bara tomma fält — den här mallen ersätter dagens ifyllnad.)')){
+      TPL.msg='Applicering avbruten.'; render(); return;
+    }
+  }
+  try{
+    let r=await afetch('api/day-templates/apply',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,day:dayKey(),force})});
+    if(r.status===409){
+      if(!confirm('Dagen har redan ifyllda X/satser. Vill du skriva över dem med mallen?')){ TPL.msg='Applicering avbruten.'; render(); return; }
+      r=await afetch('api/day-templates/apply',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,day:dayKey(),force:true})});
+    }
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){ TPL.err=j.error||'Kunde inte fylla dagen från mall.'; render(); return; }
+    TPL.msg='Mallen «'+(j.namn||'')+'» applicerad ('+(j.applied||0)+' rader).';
+    await loadDay();
+  }catch(e){ TPL.err='Kunde inte fylla dagen från mall just nu.'; render(); }
+}
+async function deleteTypdag(){
+  TPL.err=''; TPL.msg='';
+  const id=Number(TPL.selected||(document.getElementById('tplSel')||{}).value);
+  if(!(id>0)){ TPL.err='Välj en mall att ta bort.'; render(); return; }
+  const t=(TPL.list||[]).find(x=>Number(x.id)===id);
+  if(!confirm('Ta bort mallen «'+(t&&t.namn||id)+'»? Det påverkar inte redan ifyllda dagar.')) return;
+  try{
+    const r=await afetch('api/day-templates?id='+encodeURIComponent(id),{method:'DELETE'});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){ TPL.err=j.error||'Kunde inte ta bort mallen.'; render(); return; }
+    TPL.selected=''; TPL.msg='Mallen borttagen.';
+    await loadTypdagar(); render();
+  }catch(e){ TPL.err='Kunde inte ta bort mallen just nu.'; render(); }
+}
 function chefList(){
   return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
+  ${typdagCard()}
   ${paperSheet('chef')}
   <div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button><button class="btn sec" onclick="resetAll()">Nollställ dagens lista</button></div>`;
 }
