@@ -142,7 +142,17 @@ body.loading main{opacity:.45;pointer-events:none}
 .calcrow.kolla td{background:var(--warnbg)}
 .chip.ok{background:#dcfce7;color:var(--ok)}
 .okn{color:var(--ok)}
+.orderexport{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.orderexport .btn{width:auto;flex:1 1 140px;min-height:44px;padding:10px 14px;font-size:15px}
+@media(min-width:720px){.orderexport .btn{flex:0 1 auto}}
+.orderprint{display:none}
+.screenqty{display:inline}
+.printqty{display:none}
 .linkbtn{display:inline-block;margin:4px 0 0 0;background:none;border:0;color:var(--blue);font-size:12px;text-decoration:underline;cursor:pointer;padding:2px 0;min-height:28px}
+.asgn{margin-top:2px;max-width:100%}
+.asgn select{font:inherit;font-size:12px;min-height:28px;max-width:100%;width:100%;border:1px solid #bbb;border-radius:4px;background:#fff;padding:2px 4px;color:#222}
+.stl.mine{color:#15803d;font-weight:700}
+.todowho{font-size:12px;color:#15803d;font-weight:600;margin-left:4px}
 .stkrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 0;border-top:1px solid var(--line)}
 .stkname{flex:1 1 180px;min-width:150px}
 .stkrow label{font-size:13px;color:var(--mut)}
@@ -155,7 +165,23 @@ tr.subh.kl td{background:#fff1cc;color:#92400e}
 tr.kr td{background:#fffaf0}
 .legend{font-size:12px;color:#555;margin:6px 2px 4px}
 @media(max-width:520px){main.wide{padding:10px 6px 90px}.paper{padding:5px 4px 2px}.pl{grid-template-columns:minmax(0,1.1fr) 108px minmax(0,1fr)}.pl>div{padding:3px 4px;gap:3px;font-size:14px}.pl input[type=text],.pl input[type=number]{font-size:14px}.xb,.xs-mark{width:26px;height:26px}.pl.hd{font-size:12px}}
-@media print{header,.banner,.pstat{display:none!important}main.wide{max-width:none}.paper{border:0;padding:0}.pl input{border:0!important}.pgtabs,.legend.noprint{display:none!important}.sida{display:block!important;break-after:page}#sida4{break-after:auto}.pl.sh,.pl.z{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media print{header,.banner,.pstat{display:none!important}main.wide{max-width:none}.paper{border:0;padding:0}.pl input{border:0!important}.pgtabs,.legend.noprint{display:none!important}.sida{display:block!important;break-after:page}#sida4{break-after:auto}.pl.sh,.pl.z{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body[data-tab=bestall]{background:#fff!important;color:#000!important}
+body[data-tab=bestall] .orderprint{display:block!important;margin:0 0 12px;padding-bottom:8px;border-bottom:2px solid #000}
+body[data-tab=bestall] .orderprint h1{margin:0 0 4px;font-size:20px}
+body[data-tab=bestall] .supcols{display:block!important;overflow:visible!important}
+body[data-tab=bestall] .supcol{display:block!important;flex:none!important;max-width:none!important;width:100%!important;margin:0 0 14px!important;padding:10px!important;border:1px solid #000!important;border-radius:0!important;background:#fff!important;break-inside:avoid;page-break-inside:avoid;box-shadow:none!important}
+body[data-tab=bestall] .supcol h3{color:#000!important;border-bottom:1px solid #000;padding-bottom:4px;margin:0 0 8px}
+body[data-tab=bestall] .chip{background:#fff!important;color:#000!important;border:1px solid #000!important;border-radius:0!important}
+body[data-tab=bestall] .cut{background:#fff!important;color:#000!important;border:1px solid #000;border-radius:0}
+body[data-tab=bestall] .calcrow.kolla td,body[data-tab=bestall] .card[style*="border-color"]{background:#f0f0f0!important;border-color:#000!important}
+body[data-tab=bestall] .sech td{color:#000!important;border-bottom:1px solid #000!important;text-transform:none}
+body[data-tab=bestall] td,body[data-tab=bestall] th{border-color:#666!important;color:#000!important}
+body[data-tab=bestall] .note,.hint,.meta{color:#222!important}
+body[data-tab=bestall] .screenqty{display:none!important}
+body[data-tab=bestall] .printqty{display:inline!important;font-weight:700}
+body[data-tab=bestall] .sumstrip .supchips{gap:4px}
+body[data-tab=bestall] .warnnote{color:#000!important;font-weight:700}}
 .top{flex-wrap:wrap}
 .roles button{padding-left:12px;padding-right:12px}
 .leave{color:#fff;font-weight:700;font-size:14px;text-decoration:none;border:1px solid #6b7280;border-radius:999px;padding:8px 14px;min-height:40px;display:inline-flex;align-items:center}
@@ -387,6 +413,7 @@ function switchRestaurant(v){
   AUTH.restaurant=v; AUTH.role=hit.role; AUTH.msg=''; authStore();
   if(AUTH.role!=='admin'&&ADMINPAGE){ history.replaceState(null,'',location.pathname+location.search); ADMINPAGE=false; role='chef'; tab='lista'; }
   ADM.token=null; ADM.exp=0; ADM.msg=''; admStore();
+  COOKS.list=[]; COOKS.loaded=false; cookFilter='alla';
   prep=blankPrep(); checked={}; STOCK={}; BUF={}; AUD.rows=[]; AUD.err=''; SUG.rows=[]; SUG.draft={}; SUG.msg=''; SUG.err=''; SUG.pendingCount=0; render(); loadDay();
 }
 let tab = role==='chef' ? 'lista' : role==='kock' ? 'prep' : 'rader';
@@ -547,10 +574,12 @@ function dateLabel(){ return labelForKey(dayKey()); }
 function tkey(base){ return base+'_'+(AUTH.restaurant||'quan'); }
 function lineState(p){
   const b=p.bestall||p._b||{};
-  return {x:!!p.x,sats:p.sats>0?p.sats:null,gor:p.gor||'',kommentar:p.kommentar||'',best_on:!!p.bestall,best_ravara:b.ravara||p.namn,best_lev:b.lev||'',best_forp:b.forp||'',best_antal:b.antal||0,checked:!!checked[p.id]};
+  return {x:!!p.x,sats:p.sats>0?p.sats:null,gor:p.gor||'',kommentar:p.kommentar||'',best_on:!!p.bestall,best_ravara:b.ravara||p.namn,best_lev:b.lev||'',best_forp:b.forp||'',best_antal:b.antal||0,checked:!!checked[p.id],assigned_user_id:p.assigned_user_id||null,assigned_email:p.assigned_email||'',assigned_namn:p.assigned_namn||''};
 }
 function applyLine(p,s){
   p.x=!!s.x; p.sats=s.sats>0?Number(s.sats):null; p.gor=s.gor||''; p.kommentar=s.kommentar||''; checked[p.id]=!!s.checked;
+  p.assigned_user_id=s.assigned_user_id!=null&&s.assigned_user_id!==''?Number(s.assigned_user_id):null;
+  p.assigned_email=s.assigned_email||''; p.assigned_namn=s.assigned_namn||'';
   const defOn=!!p.bestall, base=p.bestall||p._b||{ravara:p.namn};
   const b={lev:base.lev||'',ravara:base.ravara||p.namn,forp:base.forp||'',antal:Number(s.best_antal)||0};
   if(s.best_on){ p.bestall=b; delete p._b; } else { delete p.bestall; p._b=b; }
@@ -675,9 +704,57 @@ async function loadDay(){
   if(remote){ P.mode='server'; for(const p of prep){ if(remote[p.id]) applyLine(p,remote[p.id]); } }
   else { P.mode='lokal'; try{ const m=JSON.parse(localStorage.getItem(tkey('powr_state')+'_'+dayKey())||'null'); if(m) for(const p of prep){ if(m[p.id]) applyLine(p,m[p.id]); } }catch(e){} }
   await loadStock(); await loadOrderLog();
+  if(AUTH.ok) loadCooks();
   P.snap={}; const cur=allStates(); for(const id in cur) P.snap[id]=JSON.stringify(cur[id]);
   loadingDay=false; document.body.classList.remove('loading');
   render(); setStat();
+}
+const COOKS={list:[],loaded:false,loading:false};
+let cookFilter='alla';
+async function loadCooks(force){
+  if(!AUTH.ok||P.mode!=='server') return;
+  if(COOKS.loading) return;
+  if(COOKS.loaded&&!force) return;
+  COOKS.loading=true;
+  try{
+    const r=await afetch('api/cooks',{cache:'no-store'});
+    if(r.ok){
+      const j=await r.json();
+      COOKS.list=j.cooks||[];
+      COOKS.loaded=true;
+      if(role==='chef'&&tab==='lista') render();
+    }
+  }catch(e){}
+  COOKS.loading=false;
+}
+function setCookFilter(v){ cookFilter=v==='mina'?'mina':'alla'; render(); }
+function setAssign(i,v){
+  const p=prep[i]; if(!p) return;
+  const id=v?Number(v):null;
+  if(!id){ p.assigned_user_id=null; p.assigned_email=''; p.assigned_namn=''; }
+  else {
+    const c=COOKS.list.find(x=>Number(x.id)===id);
+    p.assigned_user_id=id;
+    p.assigned_email=c?c.email:'';
+    p.assigned_namn=c?c.namn:'';
+  }
+  save(); render();
+}
+function assignSelectHtml(p,i){
+  if(!(p.x)) return '';
+  const cur=p.assigned_user_id?String(p.assigned_user_id):'';
+  const opts=['<option value="">Tilldela kock…</option>']
+    .concat(COOKS.list.map(c=>`<option value="${c.id}" ${String(c.id)===cur?'selected':''}>${esc(c.namn||c.email)}</option>`));
+  if(cur&&!COOKS.list.some(c=>String(c.id)===cur)){
+    opts.push(`<option value="${esc(cur)}" selected>${esc(p.assigned_namn||p.assigned_email||('Kock #'+cur))}</option>`);
+  }
+  return `<div class="asgn noprint"><select aria-label="Tilldela ${esc(p.namn)}" onchange="setAssign(${i},this.value)">${opts.join('')}</select></div>`;
+}
+function assigneeLabel(p){
+  if(!p.assigned_user_id) return '';
+  const mine=AUTH.user&&Number(AUTH.user.id)===Number(p.assigned_user_id);
+  const who=p.assigned_namn||p.assigned_email||'Kock';
+  return `<span class="stl ${mine?'mine':''}">${mine?'Din uppgift':esc(who)}</span>`;
 }
 async function pollRemote(){
   if(P.mode!=='server'||P.timer||P.inflight||document.hidden) return;
@@ -709,8 +786,8 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function setRole(r){ if(!AUTH.ok) return; SUG.msg=''; SUG.err=''; if(r==='kock'){ role='kock'; tab='prep'; save(); render(); window.scrollTo(0,0); return; } if(r==='chef'&&['admin','chef'].includes(AUTH.role)){ role='chef'; tab='lista'; save(); render(); window.scrollTo(0,0); pollPendingSuggestions(true); return; } }
 function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(); if(t==='audit') loadAudit(); if(t==='konton') loadUsers(); if(t==='poang') loadPoints(); if(t==='forslag'){ SUG.msg=''; SUG.err=''; if(role==='kock') loadCookSuggestions(); else if(role==='chef') loadChefSuggestions(); } render(); window.scrollTo(0,0); }
 const ROLE_TXT={
-  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny och kontrollera satserna (förifyllda från Admin, ändra vid behov). Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
-  kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Du ändrar inget i listan.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
+  chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
+  kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.'},
   admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentellt poängsaldo (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
 };
 function render(){
@@ -747,6 +824,7 @@ function render(){
   document.getElementById('foot').innerHTML=(role==='chef'&&!ADMINPAGE&&AUTH.role==='admin')?'<a href="#admin">Admin (kräver PIN)</a>':'';
   const gated=ADMINPAGE&&!admAuthed();
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
+  document.body.dataset.tab=onKonto?'konto':(ADMINPAGE?(gated?'pin':tab):tab);
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
     : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon']] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
@@ -791,8 +869,10 @@ function dockHtml(){
     return `<div class="dockin"><div class="docktx"><b>${n} öppna förslag</b><span>${lines?`${lines} rader · `:''}samma lista som prep · bara imorgon</span></div><button class="btn sec" onclick="loadChefSuggestions()">Uppdatera</button></div>`;
   }
   if(role==='kock'){
-    const todo=prep.filter(p=>p.x), done=todo.filter(p=>checked[p.id]).length;
-    return todo.length?`<div class="dockin"><div class="docktx"><b>${done} av ${todo.length} klara</b><span>${done===todo.length?'Allt är gjort':'bocka av när du är klar'}</span></div></div>`:'';
+    const todo=cookFull?prep.filter(p=>p.x):cookTodoRows().map(([p])=>p);
+    const done=todo.filter(p=>checked[p.id]).length;
+    const label=cookFilter==='mina'&&!cookFull?'mina':'';
+    return todo.length?`<div class="dockin"><div class="docktx"><b>${done} av ${todo.length} klara${label?' (mina)':''}</b><span>${done===todo.length?'Allt är gjort':'bocka av när du är klar'}</span></div></div>`:'';
   }
   return '';
 }
@@ -816,8 +896,10 @@ function lineHtml(p,i,mode,z){
     else if(p.typ==='recept'&&p._pre) sub+=`<span class="stl">Förifyllt från Admin</span>`;
   }
   if(forslag&&p.x&&p.typ==='recept'&&!(p.sats>0)) sub+=`<span class="stl todo">Ange antal satser</span>`;
+  if(!chef&&p.x) sub+=assigneeLabel(p);
   if(!chef&&p.bestall&&p.x&&(p.bestall.antal||p.bestall.forp)) sub+=`<span class="stl ord">Beställs${p.bestall.antal?' '+fmt(p.bestall.antal)+' förp':''}${p.bestall.forp?' · '+esc(p.bestall.forp):''}</span>`;
-  const nm = `<div class="nmwrap"><span class="nm ${link?'tap':''}" ${link?`onclick="openCard('${jsq(p.recept)}')" title="Visa receptkort"`:''}>${esc(p.namn)}</span>${sub}</div>`;
+  const asgn=(!forslag&&mode==='chef')?assignSelectHtml(p,i):'';
+  const nm = `<div class="nmwrap"><span class="nm ${link?'tap':''}" ${link?`onclick="openCard('${jsq(p.recept)}')" title="Visa receptkort"`:''}>${esc(p.namn)}</span>${sub}${asgn}</div>`;
   const cb = (!chef&&p.x) ? `<input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${pid}',this.checked)" aria-label="Klar: ${esc(p.namn)}">` : '';
   let gor;
   if(chef){
@@ -885,7 +967,7 @@ function sugBanner(){
   return `<div class="sugbanner noprint" role="status"><b>${n} öppna förslag</b> till imorgon från kockar — ingen e-post/push, kolla fliken Förslag.<button type="button" class="lnk" onclick="setTab('forslag')">Öppna Förslag</button></div>`;
 }
 function chefList(){
-  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Beställer gör du i Beställningsunderlaget</span></div>
+  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
   ${paperSheet('chef')}
   <div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button><button class="btn sec" onclick="resetAll()">Nollställ dagens lista</button></div>`;
 }
@@ -1236,7 +1318,8 @@ function stdSummary(calc){
   return parts.length?'Mot standardbeställning (gräns '+Math.round(DATA.kalk.dev*100)+' %): '+parts.join(', '):'';
 }
 function orderText(){
-  let t='Beställningsunderlag (skickas ej av PWOR)\n';
+  const rest=AUTH.restaurant||'';
+  let t=`Beställningsunderlag — ${dateLabel()}${rest?' · '+rest:''}\n(PWOR skickar ingen order — kopiera, skriv ut eller dela och beställ själv)\n`;
   const cols=supColumns(), res=calcResult();
   if(!cols.length) return t+'\nInga rader än.\n';
   cols.forEach(([s,c])=>{
@@ -1254,9 +1337,188 @@ function orderText(){
   if(res.covered.length) t+='Täcks av lager (ingen beställning): '+res.covered.map(x=>x.name+' (lager '+x.lager+')').join(', ')+'\n';
   return t;
 }
+function orderExportName(ext){
+  const slug=(AUTH.restaurant||'pwor').replace(/[^a-z0-9_-]+/gi,'-').toLowerCase();
+  const day=(typeof dayKey==='function'?dayKey():new Date().toISOString().slice(0,10));
+  return `pwor-bestallning-${slug}-${day}.${ext}`;
+}
+function orderCsv(){
+  const cols=supColumns(), rows=[['Leverantör','Typ','Produkt','Antal','Enhet','Förpackning','Kommentar','Flagga']];
+  cols.forEach(([s,c])=>{
+    c.calc.filter(l=>!l.kolla).forEach(l=>{
+      rows.push([s,'Beräknat',l.name,l.antal,l.enhet,l.forp||l.enhet,'',l.std&&l.std.txt?l.std.txt:'']);
+    });
+    c.man.forEach(([p])=>{
+      const b=p.bestall||{};
+      rows.push([s,'Egen',b.ravara||p.namn,b.antal||'', 'förp', b.forp||'', p.kommentar||'','']);
+    });
+    c.calc.filter(l=>l.kolla).forEach(l=>{
+      rows.push([s,'Kolla lager först',l.name,l.antal,l.enhet,l.forp||l.enhet,'',`Behov ${l.cov} % av beställd mängd`]);
+    });
+  });
+  return '\uFEFF'+rows.map(r=>r.map(audCsvCell).join(',')).join('\r\n');
+}
+function pdfLatin1Bytes(str){
+  const s=String(str), out=new Uint8Array(s.length);
+  for(let i=0;i<s.length;i++){
+    let c=s.charCodeAt(i);
+    if(c===0x20AC) c=0x80;
+    else if(c>255) c=0x3F;
+    out[i]=c;
+  }
+  return out;
+}
+function pdfEscapeBytes(str){
+  const raw=[];
+  for(const ch of String(str)){
+    const c=ch.codePointAt(0);
+    if(c===92){ raw.push(92,92); continue; } // \\
+    if(c===40){ raw.push(92,40); continue; } // \(
+    if(c===41){ raw.push(92,41); continue; } // \)
+    if(c===0x20AC){ raw.push(0x80); continue; }
+    if(c<128||(c>=160&&c<=255)) raw.push(c);
+    else raw.push(0x3F);
+  }
+  return Uint8Array.from(raw);
+}
+function pdfConcat(chunks){
+  const total=chunks.reduce((n,c)=>n+c.length,0);
+  const out=new Uint8Array(total);
+  let off=0;
+  chunks.forEach(c=>{ out.set(c,off); off+=c.length; });
+  return out;
+}
+function buildOrderPdfBytes(text){
+  const lines=String(text||'').replace(/\r\n/g,'\n').replace(/\r/g,'\n').split('\n');
+  const pageW=595, pageH=842, margin=48, lineH=13, fontSize=10;
+  const startY=pageH-margin;
+  const maxChars=92;
+  const wrapped=[];
+  lines.forEach(line=>{
+    const s=line||' ';
+    if(s.length<=maxChars){ wrapped.push(s); return; }
+    let rest=s;
+    while(rest.length>maxChars){
+      let cut=rest.lastIndexOf(' ',maxChars);
+      if(cut<40) cut=maxChars;
+      wrapped.push(rest.slice(0,cut));
+      rest=rest.slice(cut).replace(/^\s+/,'');
+    }
+    if(rest) wrapped.push(rest);
+  });
+  const linesPerPage=Math.max(1, Math.floor((startY-margin)/lineH));
+  const pages=[];
+  for(let i=0;i<wrapped.length;i+=linesPerPage) pages.push(wrapped.slice(i,i+linesPerPage));
+  if(!pages.length) pages.push(['']);
+  const bodyChunks=pages.map(pg=>{
+    const parts=[pdfLatin1Bytes('BT\n/F1 '+fontSize+' Tf\n')];
+    pg.forEach((ln,idx)=>{
+      parts.push(pdfLatin1Bytes(idx===0?(margin+' '+startY+' Td\n'):('0 -'+lineH+' Td\n')));
+      parts.push(pdfLatin1Bytes('('));
+      parts.push(pdfEscapeBytes(ln));
+      parts.push(pdfLatin1Bytes(') Tj\n'));
+    });
+    parts.push(pdfLatin1Bytes('ET'));
+    return pdfConcat(parts);
+  });
+  const objs=[];
+  const pageIds=[], contentIds=[];
+  let nextId=3;
+  bodyChunks.forEach(()=>{ pageIds.push(nextId++); contentIds.push(nextId++); });
+  const fontId=nextId++;
+  const kids=pageIds.map(id=>id+' 0 R').join(' ');
+  objs[1]=pdfLatin1Bytes('<< /Type /Catalog /Pages 2 0 R >>');
+  objs[2]=pdfLatin1Bytes('<< /Type /Pages /Kids ['+kids+'] /Count '+pageIds.length+' >>');
+  pageIds.forEach((pid,i)=>{
+    const cid=contentIds[i];
+    objs[pid]=pdfLatin1Bytes('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageW+' '+pageH+'] /Contents '+cid+' 0 R /Resources << /Font << /F1 '+fontId+' 0 R >> >> >>');
+    objs[cid]={stream:bodyChunks[i]};
+  });
+  objs[fontId]=pdfLatin1Bytes('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const parts=[pdfLatin1Bytes('%PDF-1.4\n')];
+  const offsets=[0];
+  const add=(u)=>parts.push(u);
+  for(let id=1;id<objs.length;id++){
+    offsets[id]=parts.reduce((n,p)=>n+p.length,0);
+    const o=objs[id];
+    if(o&&o.stream){
+      add(pdfLatin1Bytes(id+' 0 obj\n<< /Length '+o.stream.length+' >>\nstream\n'));
+      add(o.stream);
+      add(pdfLatin1Bytes('\nendstream\nendobj\n'));
+    } else {
+      add(pdfLatin1Bytes(id+' 0 obj\n'));
+      add(o);
+      add(pdfLatin1Bytes('\nendobj\n'));
+    }
+  }
+  const xrefAt=parts.reduce((n,p)=>n+p.length,0);
+  add(pdfLatin1Bytes('xref\n0 '+objs.length+'\n'));
+  add(pdfLatin1Bytes('0000000000 65535 f \n'));
+  for(let id=1;id<objs.length;id++) add(pdfLatin1Bytes(String(offsets[id]).padStart(10,'0')+' 00000 n \n'));
+  add(pdfLatin1Bytes('trailer\n<< /Size '+objs.length+' /Root 1 0 R >>\nstartxref\n'+xrefAt+'\n%%EOF'));
+  return pdfConcat(parts);
+}
+function orderToast(msg){
+  const toast=document.getElementById('toast');
+  if(toast) toast.textContent=msg||'';
+}
+async function copyOrderText(){
+  const t=orderText();
+  try{
+    await navigator.clipboard.writeText(t);
+    orderToast('Text kopierad. Klistra in i mejl eller chatt. PWOR skickar ingen order.');
+  }catch(e){
+    orderToast('Kunde inte kopiera automatiskt — markera och kopiera listan manuellt.');
+  }
+}
+async function shareOrder(){
+  const t=orderText();
+  if(navigator.share){
+    try{
+      await navigator.share({title:'PWOR beställningsunderlag',text:t});
+      orderToast('Delat som text. PWOR skickar ingen order till leverantör.');
+      return;
+    }catch(e){
+      if(e&&e.name==='AbortError'){ orderToast('Delning avbruten.'); return; }
+    }
+  }
+  await copyOrderText();
+}
+function exportOrderCsv(){
+  const csv=orderCsv();
+  const name=orderExportName('csv');
+  audDownload(name, csv, 'text/csv;charset=utf-8');
+  orderToast('CSV sparad ('+name+'). Öppna eller dela filen — PWOR skickar ingen order.');
+}
+async function exportOrderPdf(){
+  const bytes=buildOrderPdfBytes(orderText());
+  const name=orderExportName('pdf');
+  const blob=new Blob([bytes],{type:'application/pdf'});
+  try{
+    const file=new File([blob],name,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:'PWOR beställningsunderlag',text:'Beställningsunderlag (skickas ej av PWOR)'});
+      orderToast('PDF delad. PWOR skickar ingen order till leverantör.');
+      return;
+    }
+  }catch(e){
+    if(e&&e.name==='AbortError'){ orderToast('Delning avbruten.'); return; }
+  }
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=name; a.rel='noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  orderToast('PDF sparad ('+name+'). På telefon: öppna filen och dela vid behov.');
+}
+function printOrder(){
+  orderToast('Utskriftsvy per leverantör (svartvitt). Välj skrivare eller Spara som PDF — PWOR skickar ingen order.');
+  setTimeout(()=>window.print(),50);
+}
 function orderRow(p,i,dup){
+  const antal=p.bestall.antal||'';
   return `<tr><td><b class="pn">${esc(p.bestall.ravara)}</b><span class="note">${esc(p.bestall.forp||'förpackning ej angiven')} · ${esc(p.sektion||'')}${dup?' · finns också som beräknad rad':''}</span>${p.kommentar?`<span class="note">Kommentar: ${esc(p.kommentar)}</span>`:''}</td>
-    <td class="r"><input type="number" min="0" step="1" value="${p.bestall.antal||''}" placeholder="antal" style="width:62px;min-height:36px;padding:2px 4px" onchange="updPack(${i},this.value)" aria-label="Antal förpackningar ${esc(p.bestall.ravara)}"> ×</td></tr>`;
+    <td class="r"><span class="screenqty"><input type="number" min="0" step="1" value="${antal}" placeholder="antal" style="width:62px;min-height:36px;padding:2px 4px" onchange="updPack(${i},this.value)" aria-label="Antal förpackningar ${esc(p.bestall.ravara)}"> ×</span><span class="printqty">${antal!==''?esc(String(antal))+' ×':'antal ej angivet'}</span></td></tr>`;
 }
 function stdChip(l){
   const s=l.std.status;
@@ -1309,8 +1571,16 @@ function orderView(){
   const noteHtml = noteItems.length ? `<details class="card" open style="border-color:#f3d98a"><summary><b>Att kolla innan du beställer (${noteItems.length})</b></summary><div style="margin-top:8px;display:grid;gap:6px">${noteItems.join('')}</div></details>` : '';
   return `<div class="sumstrip"><div><h2 style="margin:0">Beställningsunderlag</h2><span class="hint">för ${esc(dateLabel())}</span></div>
     <div class="supchips"><span class="chip">${nc} beräknade</span><span class="chip">${nm} egna</span>${nk?`<span class="chip warn">${nk} kolla lager först</span>`:''}${nd?`<span class="chip more">${nd} avviker från standard</span>`:''}</div></div>
-  <div class="actions noprint" style="margin:0 0 10px"><button class="btn" onclick="shareOrder()">Dela / kopiera</button><button class="btn sec" onclick="window.print()">Skriv ut</button><button class="btn sec" onclick="setTab('lista')">Tillbaka till preplistan</button></div>
-  <div id="toast" class="hint noprint" style="min-height:18px"></div>
+  <div class="orderprint" aria-hidden="true"><h1>PWOR · Beställningsunderlag</h1><div>${esc(dateLabel())}${AUTH.restaurant?' · '+esc(AUTH.restaurant):''}</div><div>PWOR skickar ingen order — ring, mejla eller lägg i portal själv.</div></div>
+  <div class="actions noprint orderexport">
+    <button type="button" class="btn" onclick="copyOrderText()">Kopiera text</button>
+    <button type="button" class="btn sec" onclick="shareOrder()">Dela text</button>
+    <button type="button" class="btn sec" onclick="exportOrderCsv()">Exportera CSV</button>
+    <button type="button" class="btn sec" onclick="exportOrderPdf()">Spara / dela PDF</button>
+    <button type="button" class="btn sec" onclick="printOrder()">Skriv ut</button>
+    <button type="button" class="btn sec" onclick="setTab('lista')">Tillbaka till preplistan</button>
+  </div>
+  <div id="toast" class="hint noprint" style="min-height:18px" role="status">PWOR skickar ingen order. Kopiera, CSV, PDF eller utskrift — beställ själv i portal, mejl eller telefon.</div>
   <div class="legend2 noprint"><span class="chip warn">Kolla lager först</span> behovet är under ${Math.round(DATA.kalk.thresh*100)} % av förpackningen, titta på hyllan innan du beställer. <span class="chip ok">Nära standard</span><span class="chip more">Mer än standard</span><span class="chip warn">Mindre än standard</span> jämför med Standardbeställning (gräns ${Math.round(DATA.kalk.dev*100)} %).</div>
   ${noteHtml}
   ${addHtml}
@@ -1318,34 +1588,44 @@ function orderView(){
   ${body}
   <details class="card noprint"><summary><b>Så räknas underlaget</b> <span class="hint">PWOR skickar ingen order</span></summary><p class="hint" style="margin:8px 0 0">Beräknade rader räknas från satserna du angett: receptmängder, enhetsomräkning och avrundning uppåt till hela förpackningar enligt Råvaror, efter lager och buffert, och jämfört mot Standardbeställning. Egna rader är varor du lägger till här, eller produkter med X som Admin ställt in att beställas som standard.</p></details>`;
 }
-async function shareOrder(){
-  const t=orderText(); const toast=document.getElementById('toast');
-  try{ if(navigator.share){ await navigator.share({title:'Beställningsunderlag',text:t}); return; } }catch(e){ return; }
-  try{ await navigator.clipboard.writeText(t); toast.textContent='Kopierat. Klistra in i ett mejl eller meddelande.'; }
-  catch(e){ toast.textContent='Markera och kopiera listan manuellt.'; }
-}
-
 
 let cookFull=false;
 function setCookFull(v){ cookFull=v; render(); }
+function cookMineId(){ return AUTH.user&&AUTH.user.id!=null?Number(AUTH.user.id):null; }
+function cookTodoRows(){
+  const uid=cookMineId();
+  return prep.map((p,i)=>[p,i]).filter(([p])=>{
+    if(!p.x) return false;
+    if(cookFilter!=='mina') return true;
+    return uid!=null&&Number(p.assigned_user_id)===uid;
+  });
+}
 function cookView(){
-  const todo = prep.filter(p=>p.x);
-  const done = todo.filter(p=>checked[p.id]).length;
-  const pct = todo.length ? Math.round(done/todo.length*100) : 100;
+  const allTodo=prep.filter(p=>p.x);
+  const todoPairs=cookTodoRows();
+  const todo=todoPairs.map(([p])=>p);
+  const done=todo.filter(p=>checked[p.id]).length;
+  const pct=todo.length?Math.round(done/todo.length*100):100;
+  const mineN=allTodo.filter(p=>cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId()).length;
   const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}</span></div>
     <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
-    <div class="pgtabs noprint" style="margin-top:10px"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>`;
+    <div class="pgtabs noprint" style="margin-top:10px"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>
+    ${cookFull?'':`<div class="pgtabs noprint" style="margin-top:6px"><button class="${cookFilter==='alla'?'on':''}" onclick="setCookFilter('alla')">Alla</button><button class="${cookFilter==='mina'?'on':''}" onclick="setCookFilter('mina')">Mina${mineN?` <span class="pgn">${mineN}</span>`:''}</button></div>
+    <p class="hint noprint" style="margin:6px 2px 0">Tilldelning är valfri — du kan bocka av utan att vara tilldelad.</p>`}`;
   if(cookFull) return head+paperSheet('kock')+`<div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button></div>`;
-  if(!todo.length) return head+`<div class="card empty"><b>Inget att göra ännu.</b><br>Kökschefen har inte kryssat något för den här dagen.</div>`;
+  if(!allTodo.length) return head+`<div class="card empty"><b>Inget att göra ännu.</b><br>Kökschefen har inte kryssat något för den här dagen.</div>`;
+  if(cookFilter==='mina'&&!todo.length) return head+`<div class="card empty"><b>Inga tilldelade poster.</b><br>Byt till Alla eller be kökschefen tilldela dig en rad.</div>`;
   const secs=[...SHEET].sort((a,b)=>a.sida-b.sida||a.kol-b.kol);
   const cards=secs.map(s=>{
-    const rows=prep.map((p,i)=>[p,i]).filter(([p])=>p.x&&p.sida===s.sida&&p.kol===s.kol&&p.sektion===s.namn);
+    const rows=todoPairs.filter(([p])=>p.sida===s.sida&&p.kol===s.kol&&p.sektion===s.namn);
     if(!rows.length) return '';
     return `<section class="card todo"><h3>${esc(s.namn)} <span class="chip" style="font-size:12px;vertical-align:middle">${esc(pgName(s.sida))}</span></h3>${rows.map(([p,i])=>{
       const link=p.typ==='recept'&&DATA.recipes[p.recept];
       const q=[p.typ==='recept'&&p.sats?fmt(p.sats)+' sats':'',p.gor?esc(p.gor):'',p.bestall&&p.bestall.antal?fmt(p.bestall.antal)+' förp':''].filter(Boolean).join(' · ');
-      return `<div class="todorow ${checked[p.id]?'done':''}"><label class="todol"><input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${jsq(p.id)}',this.checked)" aria-label="Klar: ${esc(p.namn)}"><span class="todot"><b>${esc(p.namn)}</b>${q?`<span class="todoq">${q}</span>`:''}</span></label>
+      const who=p.assigned_namn||p.assigned_email;
+      const mine=cookMineId()!=null&&Number(p.assigned_user_id)===cookMineId();
+      return `<div class="todorow ${checked[p.id]?'done':''}"><label class="todol"><input type="checkbox" ${checked[p.id]?'checked':''} onchange="toggle('${jsq(p.id)}',this.checked)" aria-label="Klar: ${esc(p.namn)}"><span class="todot"><b>${esc(p.namn)}</b>${who?`<span class="todowho">${mine?'Din uppgift':esc(who)}</span>`:''}${q?`<span class="todoq">${q}</span>`:''}</span></label>
         ${link?`<button class="linkbtn" onclick="openCard('${jsq(p.recept)}')">Receptkort</button>`:''}
         <input type="text" class="todoc" list="sugg" value="${esc(p.kommentar||'')}" placeholder="Kommentar" oninput="setField(${i},'kommentar',this.value)" aria-label="Kommentar ${esc(p.namn)}"></div>`;
     }).join('')}</section>`;
@@ -1565,12 +1845,14 @@ function chefSuggestView(){
 
 function scale(m,f){ const n=num(m); return isNaN(n)?m:fmt(n*f); }
 function openCard(name){
-  const r=DATA.recipes[name]; const p=prep.find(x=>x.recept===name&&x.typ==='recept'&&x.sats>0)||{sats:1};
+  const r=DATA.recipes[name]; if(!r) return;
+  const p=prep.find(x=>x.recept===name&&x.typ==='recept'&&x.sats>0)||{sats:1};
   p.enhet='sats'; const f=p.sats;
   const lines = r.rader.map(l=>`<div class="ing"><span>${esc(l.ing)}${l.sub?' <span class="chip">delrecept</span>':''}${l.not_?`<span class="note">${esc(l.not_.length>110?l.not_.slice(0,110)+'...':l.not_)}</span>`:''}</span>
     <b>${l.mangd?esc(scale(l.mangd,f))+' '+esc(l.enhet):'efter smak'}</b></div>`).join('');
+  const y=(typeof r.ym==='number'&&isFinite(r.ym)&&r.yu)?` · utbyte ${esc(scale(r.ym,f))} ${esc(r.yu)}`:'';
   document.getElementById('sheet').innerHTML = `<h3>${esc(name)}</h3>
-    <div class="sub">${esc(r.kategori)} · mängder för ${fmt(f)} ${esc(p.enhet)}${r.status!=='Komplett'?` · <span class="chip warn">${esc(r.status)}</span>`:''}</div>
+    <div class="sub">${esc(r.kategori)} · mängder för ${fmt(f)} ${esc(p.enhet)}${y}${r.status!=='Komplett'?` · <span class="chip warn">${esc(r.status)}</span>`:''}</div>
     ${lines||'<div class="empty">Receptrader saknas i testdatat.</div>'}
     ${r.metod?`<h3 style="font-size:16px;margin-top:14px">Metod</h3><p style="margin:4px 0">${esc(r.metod)}</p>`:''}
     <button class="btn full" style="margin-top:14px" onclick="closeCard()">Stäng</button>`;

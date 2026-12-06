@@ -1,8 +1,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
+// PGlite is loaded only for local fallback (no DATABASE_URL). Keep it out of the
+// Vercel serverless cold path so WASM/native bits are not required in production.
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = join(ROOT, "migrations");
@@ -177,6 +178,7 @@ export function dbBackend() {
 }
 
 async function startLocal() {
+  const { PGlite } = await import("@electric-sql/pglite");
   const dir = process.env.PGLITE_DIR?.trim();
   const db = dir ? new PGlite(dir) : new PGlite();
   const files = await migrationFiles();

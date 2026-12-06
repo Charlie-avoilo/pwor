@@ -6,7 +6,8 @@
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "build": "node scripts/migrate.mjs"
+    "build": "node scripts/migrate.mjs",
+    "vercel-build": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",
