@@ -461,6 +461,7 @@ let DEF = {};
 let defMode = 'lokal', defPend = {}, defTimer = null;
 let CFG_STD=null; const STD0=JSON.parse(JSON.stringify(DATA.kalk.std||{}));
 let CFG_THR=null; let CFG_SETTINGS=null;
+let CFG_RAV=null; const RAV0=JSON.parse(JSON.stringify(DATA.kalk.rav||{}));
 const KDEF={thresh:DATA.kalk.thresh,dev:DATA.kalk.dev};
 const AUDIT_DAYS_DEF=90, AUDIT_DAYS_MIN=7, AUDIT_DAYS_MAX=730;
 function auditDaysVal(){
@@ -566,19 +567,20 @@ function effStd(){
   return eff;
 }
 function applyConfig(){ migrateLayout(CFG_LAYOUT); DATA.kalk.std=effStd(); SHEET=(CFG_LAYOUT&&CFG_LAYOUT.sheet)||DATA.sheet; BASE=(CFG_LAYOUT&&CFG_LAYOUT.prep)||DATA.prep; SUP=CFG_SUP||DATA.sup;
+  DATA.kalk.rav=CFG_RAV||RAV0;
   const k=CFG_THR&&Number(CFG_THR.kolla)>0?Number(CFG_THR.kolla)/100:KDEF.thresh, d=CFG_THR&&Number(CFG_THR.dev)>0?Number(CFG_THR.dev)/100:KDEF.dev;
   DATA.kalk.thresh=k; DATA.kalk.dev=d; }
 function skey(o){ return JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((a,x)=>{a[x]=v[x];return a;},{}):v); }
 async function fetchCfg(key){ try{ const r=await afetch('api/config?key='+key,{cache:'no-store'}); if(r.ok){ const j=await r.json(); return {ok:true,value:j.value,version:j.version==null?null:j.version}; } }catch(e){} return {ok:false}; }
 async function loadConfig(){
-  let l=null,s=null,h=null,q=null,ss=null,st=null;
-  try{ l=JSON.parse(localStorage.getItem(tkey('powr_layout'))||'null'); s=JSON.parse(localStorage.getItem(tkey('powr_suppliers'))||'null'); h=JSON.parse(localStorage.getItem(tkey('powr_thresholds'))||'null'); q=JSON.parse(localStorage.getItem(tkey('powr_std'))||'null'); ss=JSON.parse(localStorage.getItem(tkey('powr_session'))||'null'); st=JSON.parse(localStorage.getItem(tkey('powr_settings'))||'null'); }catch(e){}
-  const [a,b,c,d,e,f]=await Promise.all([fetchCfg('layout'),fetchCfg('suppliers'),fetchCfg('thresholds'),fetchCfg('std'),fetchCfg('session'),fetchCfg('settings')]);
-  if(a.ok&&b.ok&&c.ok){ CF.mode='server'; l=a.value; s=b.value; h=c.value; CF.ver={layout:a.version,suppliers:b.version,thresholds:c.version}; if(d.ok){ q=d.value; CF.ver.std=d.version; } if(e.ok){ ss=e.value; CF.ver.session=e.version; } if(f.ok){ st=f.value; CF.ver.settings=f.version; } }
-  CFG_LAYOUT=l; CFG_SUP=s; CFG_THR=h; CFG_STD=q; CFG_SESSION=ss; CFG_SETTINGS=st; applyConfig();
+  let l=null,s=null,h=null,q=null,ss=null,st=null,rv=null;
+  try{ l=JSON.parse(localStorage.getItem(tkey('powr_layout'))||'null'); s=JSON.parse(localStorage.getItem(tkey('powr_suppliers'))||'null'); h=JSON.parse(localStorage.getItem(tkey('powr_thresholds'))||'null'); q=JSON.parse(localStorage.getItem(tkey('powr_std'))||'null'); ss=JSON.parse(localStorage.getItem(tkey('powr_session'))||'null'); st=JSON.parse(localStorage.getItem(tkey('powr_settings'))||'null'); rv=JSON.parse(localStorage.getItem(tkey('powr_ravara'))||'null'); }catch(e){}
+  const [a,b,c,d,e,f,g]=await Promise.all([fetchCfg('layout'),fetchCfg('suppliers'),fetchCfg('thresholds'),fetchCfg('std'),fetchCfg('session'),fetchCfg('settings'),fetchCfg('ravara')]);
+  if(a.ok&&b.ok&&c.ok){ CF.mode='server'; l=a.value; s=b.value; h=c.value; CF.ver={layout:a.version,suppliers:b.version,thresholds:c.version}; if(d.ok){ q=d.value; CF.ver.std=d.version; } if(e.ok){ ss=e.value; CF.ver.session=e.version; } if(f.ok){ st=f.value; CF.ver.settings=f.version; } if(g.ok){ rv=g.value; CF.ver.ravara=g.version; } }
+  CFG_LAYOUT=l; CFG_SUP=s; CFG_THR=h; CFG_STD=q; CFG_SESSION=ss; CFG_SETTINGS=st; CFG_RAV=rv; applyConfig();
 }
-const CFGLS={layout:'layout',suppliers:'suppliers',thresholds:'thresholds',std:'std',session:'session',settings:'settings'};
-const cfgVal=k=>k==='layout'?CFG_LAYOUT:k==='suppliers'?CFG_SUP:k==='std'?CFG_STD:k==='session'?CFG_SESSION:k==='settings'?CFG_SETTINGS:CFG_THR;
+const CFGLS={layout:'layout',suppliers:'suppliers',thresholds:'thresholds',std:'std',session:'session',settings:'settings',ravara:'ravara'};
+const cfgVal=k=>k==='layout'?CFG_LAYOUT:k==='suppliers'?CFG_SUP:k==='ravara'?CFG_RAV:k==='std'?CFG_STD:k==='session'?CFG_SESSION:k==='settings'?CFG_SETTINGS:CFG_THR;
 function saveCfg(key){
   try{ const v=cfgVal(key), k=tkey('powr_'+CFGLS[key]); if(v==null) localStorage.removeItem(k); else localStorage.setItem(k,JSON.stringify(v)); }catch(e){}
   applyConfig();
@@ -601,7 +603,7 @@ async function pushCfg(){
   }
 }
 function adoptCfg(k,v,ver){
-  if(k==='layout') CFG_LAYOUT=v; else if(k==='suppliers') CFG_SUP=v; else if(k==='std') CFG_STD=v; else if(k==='session') CFG_SESSION=v; else if(k==='settings') CFG_SETTINGS=v; else CFG_THR=v;
+  if(k==='layout') CFG_LAYOUT=v; else if(k==='suppliers') CFG_SUP=v; else if(k==='ravara') CFG_RAV=v; else if(k==='std') CFG_STD=v; else if(k==='session') CFG_SESSION=v; else if(k==='settings') CFG_SETTINGS=v; else CFG_THR=v;
   CF.ver[k]=ver==null?null:ver;
   try{ const ls=tkey('powr_'+CFGLS[k]); if(v==null) localStorage.removeItem(ls); else localStorage.setItem(ls,JSON.stringify(v)); }catch(e){}
   applyConfig();
@@ -1024,7 +1026,7 @@ async function pollRemote(){
     P.offline=false;
     const remote=(await r.json()).lines||{};
     if(defMode==='server' && !defTimer){ try{ const rd=await afetch('api/defaults',{cache:'no-store'}); if(rd.ok){ const jd=await rd.json(); const nd={}; for(const id in (jd.lines||{})) nd[id]=mapDef(jd.lines[id]); if(skey(nd)!==skey(DEF)){ DEF=nd; try{ localStorage.setItem(tkey('powr_defaults'),JSON.stringify(DEF)); }catch(e){} reflow(); render(); } } }catch(e){} }
-    if(CF.mode==='server' && !CF.timer && !Object.keys(CF.pend).length){ const rs=await Promise.all(['layout','suppliers','thresholds'].map(fetchCfg)); if(rs.every(r=>r.ok)){ let ch=false; ['layout','suppliers','thresholds'].forEach((k,n)=>{ if(rs[n].version!==(CF.ver[k]==null?null:CF.ver[k])){ adoptCfg(k,rs[n].value,rs[n].version); ch=true; } }); if(ch){ reflow(); render(); } } }
+    if(CF.mode==='server' && !CF.timer && !Object.keys(CF.pend).length){ const ks=['layout','suppliers','thresholds','ravara']; const rs=await Promise.all(ks.map(fetchCfg)); if(rs.every(r=>r.ok)){ let ch=false; ks.forEach((k,n)=>{ if(rs[n].version!==(CF.ver[k]==null?null:CF.ver[k])){ adoptCfg(k,rs[n].value,rs[n].version); ch=true; } }); if(ch){ reflow(); render(); } } }
     if(hasLocalDirty()||P.timer||P.inflight) return;
     const local=allStates();
     const {merged, conflictIds}=mergePrepRemote(local, remote, P.snap);
@@ -1049,7 +1051,7 @@ function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör, okänd omvandling och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.',poang:'<b>Kock:</b> ditt poängsaldo för den här restaurangen (visas bara när admin slagit på poängsystemet).'},
-  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentell topplista (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.'}
+  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentell topplista (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rav:'<b>Admin:</b> råvarukatalog med enhet, leverantör och förpackning. Gäller alla dagar.'}
 };
 function render(){
   const ten=document.getElementById('tenant');
@@ -1087,7 +1089,7 @@ function render(){
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   document.body.dataset.tab=onKonto?'konto':(ADMINPAGE?(gated?'pin':tab):tab);
   const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
-    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
+    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['rav','Råvaror'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
     const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
       ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
@@ -2521,6 +2523,20 @@ function admMsg(t){ admToast=t; const el=document.getElementById('admtoast'); if
 function supNames(){ const all=Object.keys(SUP); return SUP_ORDER.filter(s=>all.includes(s)).concat(all.filter(s=>!SUP_ORDER.includes(s)).sort((a,b)=>a.localeCompare(b,'sv'))); }
 function ensureLayout(){ if(!CFG_LAYOUT){ CFG_LAYOUT={v:LAYOUT_V,sheet:JSON.parse(JSON.stringify(DATA.sheet)),prep:JSON.parse(JSON.stringify(DATA.prep))}; applyConfig(); } }
 function ensureSup(){ if(!CFG_SUP){ CFG_SUP=JSON.parse(JSON.stringify(DATA.sup)); applyConfig(); } }
+function ensureRav(){ if(!CFG_RAV){ CFG_RAV=JSON.parse(JSON.stringify(RAV0)); applyConfig(); } }
+function blankRav(){ return {b:'',lev:'',ps:null,pe:'',art:'',spk:null,gpl:null}; }
+function ravNames(){ return Object.keys(DATA.kalk.rav||{}).sort((a,b)=>a.localeCompare(b,'sv')); }
+function ravUsedInRecipes(name){
+  const out=[]; const R=DATA.recipes||{};
+  for(const rn of Object.keys(R)){ if((R[rn].rader||[]).some(l=>l.ing===name)) out.push(rn); }
+  return out;
+}
+function ravPackLabel(rv){
+  if(!rv) return 'förp saknas';
+  if(rv.ps==null||!(Number(rv.ps)>0)) return 'förp saknas';
+  return fmt(rv.ps)+(rv.pe?' '+rv.pe:'');
+}
+function ravDone(msg){ saveCfg('ravara'); if(msg) admMsg(msg); render(); }
 function layoutDone(msg){ saveCfg('layout'); reflow(); if(msg) admMsg(msg); render(); }
 const nid=()=>'n'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 const secAt=(sida,kol)=>SHEET.filter(s=>s.sida===sida&&s.kol===kol);
@@ -2668,6 +2684,119 @@ function adminLev(){
     <div class="admbar"><span id="admtoast" class="hint" role="status">${esc(admToast)}</span></div>
     <div class="admsups">${cards}</div>
     <div class="card"><b>Ny leverantör</b><div class="admadd"><input type="text" id="admsupname" placeholder="Namn, t.ex. Bönder & Co" aria-label="Ny leverantör" onkeydown="if(event.key==='Enter')admAddSup(this.value)"><button class="btn sec" onclick="admAddSup(document.getElementById('admsupname').value)">Lägg till leverantör</button></div></div>`;
+}
+let admRavQ='', admRavOpen=null;
+function admToggleRav(n){ admRavOpen=admRavOpen===n?null:n; render(); }
+function admAddRav(){
+  const nameEl=document.getElementById('admravname'), unitEl=document.getElementById('admravunit'), levEl=document.getElementById('admravlev');
+  const name=String(nameEl&&nameEl.value||'').trim();
+  const unit=String(unitEl&&unitEl.value||'').trim();
+  const lev=String(levEl&&levEl.value||'').trim();
+  if(!name){ admMsg('Skriv ett namn på råvaran.'); return; }
+  if(Object.keys(DATA.kalk.rav||{}).some(n=>n.toLowerCase()===name.toLowerCase())){ admMsg('Det finns redan en råvara med det namnet.'); return; }
+  if(lev&&lev!==NOLEV&&!Object.keys(SUP).some(s=>s===lev)){ admMsg('Välj en befintlig leverantör eller lämna blankt.'); return; }
+  ensureRav();
+  CFG_RAV[name]={...blankRav(),b:unit,lev:lev===NOLEV?'':lev};
+  admRavOpen=name; admRavQ='';
+  if(nameEl) nameEl.value='';
+  ravDone('Råvaran "'+name+'" tillagd.');
+}
+function admSetRav(n,f,v){
+  ensureRav();
+  if(!CFG_RAV[n]) CFG_RAV[n]={...blankRav(),...(RAV0[n]||{})};
+  if(f==='b'||f==='lev'||f==='pe'||f==='art'){
+    CFG_RAV[n][f]=String(v||'').trim();
+    if(f==='lev'&&CFG_RAV[n].lev===NOLEV) CFG_RAV[n].lev='';
+  } else if(f==='ps'){
+    const x=num(v); CFG_RAV[n].ps=(x>0?x:null);
+  } else if(f==='spk'||f==='gpl'){
+    const x=num(v); CFG_RAV[n][f]=(x>0?x:null);
+  }
+  ravDone('Råvaran sparad.');
+}
+function admSetRavBuf(n,v){
+  setBufPct(n,v);
+  admMsg('Bufferten sparad.');
+}
+function admRenameRav(oldName,v){
+  const name=String(v||'').trim();
+  if(!name||name===oldName){ render(); return; }
+  if(Object.keys(DATA.kalk.rav||{}).some(n=>n!==oldName&&n.toLowerCase()===name.toLowerCase())){ admMsg('Namnet används redan.'); render(); return; }
+  const used=ravUsedInRecipes(oldName);
+  if(used.length&&!confirm('Byt namn på "'+oldName+'" till "'+name+'"? Recepten ('+used.length+') behåller det gamla namnet tills du uppdaterar dem.')){ render(); return; }
+  ensureRav();
+  const cur=CFG_RAV[oldName]||{...blankRav(),...(RAV0[oldName]||{})};
+  delete CFG_RAV[oldName];
+  CFG_RAV[name]={...blankRav(),...cur};
+  if(admRavOpen===oldName) admRavOpen=name;
+  if(BUF[oldName]!=null){ BUF[name]=BUF[oldName]; delete BUF[oldName]; queueStock(name,'buf'); queueStock(oldName,'buf'); }
+  if(STOCK[oldName]){ STOCK[name]=STOCK[oldName]; delete STOCK[oldName]; queueStock(name,'stock'); queueStock(oldName,'stock'); }
+  ravDone('Råvaran bytte namn.');
+}
+function admDelRav(n){
+  const used=ravUsedInRecipes(n);
+  const seed=!!RAV0[n];
+  if(!confirm('Ta bort råvaran "'+n+'"?'+(used.length?' Den ingår i '+used.length+' recept.':'')+(seed?' Den fanns i startkatalogen.':''))) return;
+  ensureRav();
+  delete CFG_RAV[n];
+  if(admRavOpen===n) admRavOpen=null;
+  if(n in BUF){ delete BUF[n]; queueStock(n,'buf'); }
+  ravDone('Råvaran borttagen.');
+}
+function admResetRav(){
+  if(!confirm('Återställa råvarukatalogen till startvärdena från kalkylarket? Egna tillägg och ändringar försvinner.')) return;
+  CFG_RAV=null; admRavOpen=null; ravDone('Råvarukatalogen återställd.');
+}
+function admRavEditor(n,rv){
+  const j=jsq(n), levs=supNames();
+  if(rv.lev&&!levs.includes(rv.lev)) levs.push(rv.lev);
+  const used=ravUsedInRecipes(n);
+  const seed=!!RAV0[n], own=CFG_RAV?!Object.prototype.hasOwnProperty.call(RAV0,n):false;
+  return `<div class="areditor">
+    <label>Namn <input type="text" value="${esc(n)}" onchange="admRenameRav('${j}',this.value)" aria-label="Namn ${esc(n)}"></label>
+    <label>Enhet <select onchange="admSetRav('${j}','b',this.value)" aria-label="Enhet ${esc(n)}"><option value="">(ej angiven)</option>${UNIT_OPTS.map(o=>`<option value="${esc(o)}" ${o===(rv.b||'')?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+    <label>Leverantör <select onchange="admSetRav('${j}','lev',this.value)" aria-label="Leverantör ${esc(n)}"><option value="">${esc(NOLEV)}</option>${levs.map(s=>`<option ${s===rv.lev?'selected':''}>${esc(s)}</option>`).join('')}</select></label>
+    <label>Förpackningsstorlek <input type="number" min="0" step="any" inputmode="decimal" value="${rv.ps!=null&&rv.ps>0?esc(String(rv.ps)):''}" placeholder="valfritt" onchange="admSetRav('${j}','ps',this.value)" aria-label="Förpackningsstorlek ${esc(n)}"></label>
+    <label>Förp. enhet <select onchange="admSetRav('${j}','pe',this.value)" aria-label="Förpackningsenhet ${esc(n)}"><option value="">(ej angiven)</option>${UNIT_OPTS.map(o=>`<option value="${esc(o)}" ${o===(rv.pe||'')?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+    <label>Buffert % <input type="number" min="0" max="500" step="any" inputmode="decimal" value="${BUF[n]||''}" placeholder="valfritt" onchange="admSetRavBuf('${j}',this.value)" aria-label="Buffert procent ${esc(n)}"></label>
+    <label>Artikelnummer <input type="text" value="${esc(rv.art||'')}" placeholder="valfritt" onchange="admSetRav('${j}','art',this.value)" aria-label="Artikelnummer ${esc(n)}"></label>
+    <p class="hint">Tom förpackning är OK — inventera inte storlekar. Utan leverantör sparas råvaran och flaggas på beställningslistan. Lagersaldo sätts per dag under Beställningsunderlaget.</p>
+    ${used.length?`<p class="hint">Används i recept: ${used.map(esc).join(', ')}.</p>`:'<p class="hint">Ingår inte i något recept ännu — kan återanvändas när du kopplar den.</p>'}
+    <div class="aract"><button class="btn danger" onclick="admDelRav('${j}')">Ta bort råvaran</button>${seed&&!own?'':''}</div>
+  </div>`;
+}
+function admRavRow(n){
+  const rv=DATA.kalk.rav[n]||blankRav(), open=admRavOpen===n, j=jsq(n);
+  const own=CFG_RAV&&!Object.prototype.hasOwnProperty.call(RAV0,n);
+  const sum=[rv.b||'enhet saknas', rv.lev||'leverantör saknas', ravPackLabel(rv)].join(' · ');
+  return `<div class="arow ${open?'open':''}"><div class="armain">
+    <input class="arname" value="${esc(n)}" onchange="admRenameRav('${j}',this.value)" aria-label="Råvarunamn ${esc(n)}">
+    ${own?'<span class="chip">egen</span>':'<span class="chip">katalog</span>'}
+    <button class="arsum ${rv.lev?'on':''}" onclick="admToggleRav('${j}')" aria-expanded="${open}" aria-label="Inställningar ${esc(n)}">${esc(sum)} <u>${open?'Stäng':'Ändra'}</u></button></div>
+    ${open?admRavEditor(n,rv):''}</div>`;
+}
+function admRavSearch(){
+  const el=document.getElementById('admravlist'); if(!el) return;
+  const tmp=document.createElement('div'); tmp.innerHTML=adminRav(); el.innerHTML=tmp.querySelector('#admravlist').innerHTML;
+}
+function adminRav(){
+  const q=admRavQ.trim().toLowerCase();
+  const names=ravNames().filter(n=>!q||n.toLowerCase().includes(q)||String((DATA.kalk.rav[n]||{}).lev||'').toLowerCase().includes(q));
+  const rows=names.map(admRavRow).join('')||'<div class="empty">Inga råvaror matchar sökningen.</div>';
+  const levs=supNames();
+  const custom=!!CFG_RAV;
+  return `<div class="admintro card"><b>Råvaror.</b> Skapa och redigera katalogposter med enhet, leverantör och valfri förpackningsstorlek. Samma råvara återanvänds i recept via namnet. Tom förpackning är tillåten — hitta inte på storlekar. Saknad leverantör flaggas i beställningsunderlaget.</div>
+    <div class="admbar"><input type="search" id="admravq" placeholder="Sök råvara eller leverantör" value="${esc(admRavQ)}" oninput="admRavQ=this.value;admRavSearch()" aria-label="Sök råvara">
+      <span id="admtoast" class="hint" role="status">${esc(admToast)}</span>
+      <span class="hint">${names.length} av ${ravNames().length}</span></div>
+    <div id="admravlist" class="admcols" style="display:block">${rows}</div>
+    <div class="card admnewsec"><b>Ny råvara</b><div class="admadd">
+      <input type="text" id="admravname" placeholder="Namn, t.ex. Shiitake" aria-label="Ny råvara" onkeydown="if(event.key==='Enter')admAddRav()">
+      <select id="admravunit" aria-label="Enhet för ny råvara"><option value="">Enhet (valfri)</option>${UNIT_OPTS.map(o=>`<option>${esc(o)}</option>`).join('')}</select>
+      <select id="admravlev" aria-label="Leverantör för ny råvara"><option value="">${esc(NOLEV)}</option>${levs.map(s=>`<option>${esc(s)}</option>`).join('')}</select>
+      <button class="btn sec" onclick="admAddRav()">Lägg till råvara</button></div>
+      <p class="hint">Förpackningsstorlek och buffert kan fyllas i efteråt. Lagersaldo sätts per dag, inte här.</p></div>
+    ${custom?`<p style="margin-top:14px"><button class="btn danger" onclick="admResetRav()">Återställ katalogen till startvärden</button></p>`:''}`;
 }
 function thrVals(){ return {kolla:Math.round(DATA.kalk.thresh*100),dev:Math.round(DATA.kalk.dev*100)}; }
 function admSetThr(k,v){
@@ -2939,7 +3068,7 @@ function adminStd(){
   const skip=res.skipped.length?`<details class="card stdday"><summary>${res.skipped.length} ${res.skipped.length===1?'rad kan':'rader kan'} inte räknas om</summary><table><tr><th>Produkt</th><th>Leverantör</th><th>Varför</th></tr>${res.skipped.map(x=>`<tr><td>${esc(x.produkt)}</td><td>${esc(x.lev)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</table></details>`:'';
   return intro+win+sum+bar+none+groups+sameBox+skip+stdOverridesCard();
 }
-function adminView(){ return tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='poang'?adminPoints():tab==='pin'?adminPin():adminRows(); }
+function adminView(){ return tab==='rav'?adminRav():tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='poang'?adminPoints():tab==='pin'?adminPin():adminRows(); }
 
 const ROLE_LABEL={admin:'Admin',chef:'Kökschef',kock:'Kock'};
 const ROLE_HELP={
@@ -3210,7 +3339,7 @@ function admExpired(){ ADM.token=null; ADM.exp=0; ADM.msg='Sessionen gick ut. An
 function admLogout(){ ADM.token=null; ADM.exp=0; ADM.msg=''; admStore(); render(); }
 function pinGate(){
   return `<form class="card pingate" onsubmit="admLogin();return false"><h2 style="margin:0 0 4px">Admin</h2>
-    <div class="hint">Rader, leverantörer, standard och gränsvärden. Kräver PIN från Cursor Secret <code>POWR_ADMIN_PIN</code> (6–12 siffror) eller en PIN du sparat här.</div>
+    <div class="hint">Rader, råvaror, leverantörer, standard och gränsvärden. Kräver PIN från Cursor Secret <code>POWR_ADMIN_PIN</code> (6–12 siffror) eller en PIN du sparat här.</div>
     <input type="password" id="pinin" inputmode="numeric" autocomplete="off" aria-label="Admin-PIN" placeholder="PIN" autofocus>
     <div class="err" id="pinerr" role="alert">${esc(ADM.msg||'')}</div>
     <button class="btn" type="submit" style="width:100%">Öppna Admin</button>
