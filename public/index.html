@@ -132,7 +132,13 @@ body.loading main{opacity:.45;pointer-events:none}
 .ob input[type=checkbox]{width:18px!important;height:18px!important}
 .obs,.obt{font:inherit;font-size:12px!important;min-height:30px!important;padding:2px 4px!important;border:1px solid #bbb!important;border-radius:6px!important;width:100%;background:#fff!important}
 .pstat{max-width:1040px;margin:6px auto 0;padding:4px 14px;font-size:12px;color:#166534}
-.pstat.loc{color:#92400e}.pstat.bad{color:#b91c1c;font-weight:700}
+.pstat.loc{color:#92400e}.pstat.bad{color:#b91c1c;font-weight:700}.pstat.warn{color:#92400e;font-weight:700}.pstat.off{color:#9a3412;font-weight:700}
+#offbanner{display:none;max-width:1040px;margin:0 auto;padding:8px 14px;font-size:13px;background:#fff7ed;color:#9a3412;border-bottom:1px solid #fed7aa}
+#offbanner.on{display:block}
+#offbanner b{font-weight:700}
+#confbanner{display:none;max-width:1040px;margin:0 auto;padding:8px 14px;font-size:13px;background:#fef2f2;color:#991b1b;border-bottom:1px solid #fecaca}
+#confbanner.on{display:block}
+#confbanner button{margin-left:8px;border:1px solid #991b1b;background:#fff;color:#991b1b;border-radius:8px;padding:4px 10px;min-height:32px;font:inherit;font-weight:600;cursor:pointer}
 .daynav button{border:1px solid #888;background:#fff;border-radius:6px;min-width:34px;min-height:30px;font-size:13px}
 .supcols{display:flex;flex-direction:column;gap:12px}
 @media(min-width:720px){.supcols{flex-direction:row;align-items:flex-start;overflow-x:auto;padding-bottom:8px}.supcol{flex:1 0 300px;max-width:420px;margin-bottom:0}}
@@ -180,7 +186,7 @@ tr.subh.kl td{background:#fff1cc;color:#92400e}
 tr.kr td{background:#fffaf0}
 .legend{font-size:12px;color:#555;margin:6px 2px 4px}
 @media(max-width:520px){main.wide{padding:10px 6px 90px}.paper{padding:5px 4px 2px}.pl{grid-template-columns:minmax(0,1.1fr) 108px minmax(0,1fr)}.pl>div{padding:3px 4px;gap:3px;font-size:14px}.pl input[type=text],.pl input[type=number]{font-size:14px}.xb,.xs-mark{width:26px;height:26px}.pl.hd{font-size:12px}}
-@media print{header,.banner,.pstat{display:none!important}main.wide{max-width:none}.paper{border:0;padding:0}.pl input{border:0!important}.pgtabs,.legend.noprint{display:none!important}.sida{display:block!important;break-after:page}#sida4{break-after:auto}.pl.sh,.pl.z{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+@media print{header,.banner,.pstat,#offbanner,#confbanner{display:none!important}main.wide{max-width:none}.paper{border:0;padding:0}.pl input{border:0!important}.pgtabs,.legend.noprint{display:none!important}.sida{display:block!important;break-after:page}#sida4{break-after:auto}.pl.sh,.pl.z{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body[data-tab=bestall]{background:#fff!important;color:#000!important}
 body[data-tab=bestall] .orderprint{display:block!important;margin:0 0 12px;padding-bottom:8px;border-bottom:2px solid #000}
 body[data-tab=bestall] .orderprint h1{margin:0 0 4px;font-size:20px}
@@ -352,6 +358,8 @@ main{padding-bottom:96px}
   <nav class="tabs" id="tabs"></nav>
 </header>
 <div class="banner screen">Prototyp. PWOR skickar ingen order: du ringer, mejlar eller lägger beställningen själv.</div>
+<div id="offbanner" class="noprint" role="status" aria-live="polite"></div>
+<div id="confbanner" class="noprint" role="alert"></div>
 <div id="rolebar" class="rolebar noprint"></div>
 <div id="pstat" class="pstat noprint"></div>
 <main id="main"></main>
@@ -577,7 +585,7 @@ const blankPrep = () => BASE.map(p=>{
 let prep = blankPrep();
 let checked = {};
 let dayOff = parseInt(localStorage.getItem('powr_dayoff')||'1',10);
-const P = {mode:'lokal', snap:{}, timer:null, inflight:false, lastSaved:null, failed:false};
+const P = {mode:'lokal', snap:{}, timer:null, inflight:false, lastSaved:null, failed:false, offline:typeof navigator!=='undefined'?!navigator.onLine:false, conflict:null, pendingIds:[]};
 let STOCK={}, BUF={}, stockDraft=[], stockUnit={}, stockOpen=false, focusStock=null;
 const SK={timer:null,pend:{},bpend:{}};
 /** POWR-28: låst ögonblicksbild av beställningsunderlaget. view='locked'|'live'. */
@@ -612,35 +620,91 @@ function applyLine(p,s){
   prefill(p);
 }
 function allStates(){ const m={}; prep.forEach(p=>{m[p.id]=lineState(p);}); return m; }
+function dirtyMap(cur){
+  const dirty={}; cur=cur||allStates();
+  for(const id in cur){
+    if(JSON.stringify(cur[id])!==P.snap[id]) dirty[id]=AUTH.role==='kock'?{checked:!!cur[id].checked,kommentar:cur[id].kommentar||''}:cur[id];
+  }
+  return dirty;
+}
+function hasLocalDirty(){ return Object.keys(dirtyMap()).length>0; }
+function setOfflineUi(){
+  const el=document.getElementById('offbanner'); if(!el) return;
+  if(P.offline){
+    el.className='noprint on';
+    el.innerHTML='<b>Ingen nätanslutning.</b> Du kan fortsätta bocka av prep (Lucka/Grill/Fritös/Lunch). Ändringarna sparas på enheten och skickas när nätet är tillbaka.';
+  } else { el.className='noprint'; el.textContent=''; }
+}
+function setConflictUi(){
+  const el=document.getElementById('confbanner'); if(!el) return;
+  if(P.conflict&&P.conflict.ids&&P.conflict.ids.length){
+    const n=P.conflict.ids.length;
+    el.className='noprint on';
+    el.innerHTML='<b>Konflikt vid synk:</b> '+n+' '+(n===1?'rad':'rader')+' skiljer sig från servern. Dina lokala avbockningar behålls. '+
+      '<button type="button" onclick="dismissConflict()">Jag förstår</button>'+
+      '<button type="button" onclick="reloadFromServer()">Hämta serverversion</button>';
+  } else { el.className='noprint'; el.textContent=''; }
+}
+function dismissConflict(){ P.conflict=null; setConflictUi(); setStat(); }
+async function reloadFromServer(){
+  P.conflict=null; P.snap={}; P.failed=false; P.pendingIds=[]; setConflictUi();
+  try{ localStorage.removeItem(tkey('powr_state')+'_'+dayKey()); }catch(e){}
+  await loadDay();
+}
 function setStat(){
   const el=document.getElementById('pstat'); if(!el) return;
+  setOfflineUi(); setConflictUi();
   let txt,cls='';
+  const pend=P.pendingIds.length||Object.keys(dirtyMap()).length;
   if(P.mode==='server'){
-    if(P.failed){ txt='Kunde inte spara i databasen just nu. Ändringarna finns kvar på enheten och sparas om en stund.'; cls='bad'; }
-    else if(P.timer||P.inflight) txt='Sparar i databasen...';
+    if(P.offline){
+      txt=pend?'Offline – '+pend+' '+(pend===1?'ändring':'ändringar')+' väntar i kö och synkas när nätet är tillbaka.':'Offline – prep går att bocka av; synkas när nätet är tillbaka.';
+      cls='off';
+    } else if(P.conflict){ txt='Konflikt: lokala ändringar behålls tills du väljer i banner ovan.'; cls='bad'; }
+    else if(P.failed){ txt='Kunde inte spara just nu. Ändringarna finns kvar på enheten'+(pend?' ('+pend+' i kö)':'')+' och skickas om en stund.'; cls='bad'; }
+    else if(P.timer||P.inflight) txt=pend?'Sparar '+pend+' '+(pend===1?'ändring':'ändringar')+' i databasen...':'Sparar i databasen...';
     else txt='Sparat i databasen'+(P.lastSaved?' kl '+P.lastSaved:'')+'.';
   } else { txt='Sparas bara på den här enheten (ingen databas ansluten).'; cls='loc'; }
   el.className='pstat noprint '+cls; el.textContent=txt;
 }
+function markOnline(on){
+  const was=P.offline; P.offline=!on;
+  if(was&&on&&P.mode==='server') flushPendingSync();
+  setStat();
+}
+async function flushPendingSync(){
+  if(P.mode!=='server') return;
+  if(SK.timer||Object.keys(SK.pend).length||Object.keys(SK.bpend).length){ if(SK.timer) clearTimeout(SK.timer); await pushStock(); }
+  if(OLK.timer||Object.keys(OLK.pend).length){ if(OLK.timer) clearTimeout(OLK.timer); await pushOl(); }
+  if(P.timer) clearTimeout(P.timer);
+  await pushDirty();
+}
 async function pushDirty(){
   P.timer=null; if(P.inflight) { P.timer=setTimeout(pushDirty,400); return; }
   if(AUTH.role==='kock' && dayKey()!==todayKey()){ setStat(); return; }
-  const cur=allStates(), dirty={};
-  for(const id in cur) if(JSON.stringify(cur[id])!==P.snap[id]) dirty[id]=AUTH.role==='kock'?{checked:!!cur[id].checked,kommentar:cur[id].kommentar||''}:cur[id];
-  if(!Object.keys(dirty).length){ setStat(); return; }
+  const cur=allStates(), dirty=dirtyMap(cur);
+  P.pendingIds=Object.keys(dirty);
+  if(!P.pendingIds.length){ P.failed=false; setStat(); return; }
+  if(typeof navigator!=='undefined'&&!navigator.onLine){ P.offline=true; P.failed=true; P.timer=setTimeout(pushDirty,4000); setStat(); return; }
   P.inflight=true; setStat();
   try{
     const r=await afetch('api/state?day='+dayKey(),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({lines:dirty})});
+    if(r.status===503){ P.offline=true; throw new Error('offline'); }
     if(!r.ok) throw new Error('http '+r.status);
     for(const id in dirty) P.snap[id]=JSON.stringify(cur[id]);
-    P.failed=false; P.lastSaved=new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'});
+    P.failed=false; P.offline=false; P.pendingIds=[]; P.lastSaved=new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'});
   }catch(e){ P.failed=true; P.timer=setTimeout(pushDirty,4000); }
   P.inflight=false; setStat();
 }
 function save(){
   localStorage.setItem('powr_role',ADMINPAGE?prevRole:role);
   try{ localStorage.setItem(tkey('powr_state')+'_'+dayKey(),JSON.stringify(allStates())); }catch(e){}
-  if(P.mode==='server'){ if(P.timer) clearTimeout(P.timer); P.timer=setTimeout(pushDirty,350); setStat(); }
+  if(P.mode==='server'){
+    P.pendingIds=Object.keys(dirtyMap());
+    if(P.timer) clearTimeout(P.timer);
+    P.timer=setTimeout(pushDirty,350);
+    setStat();
+  }
 }
 function mapDef(d){ return {on:!!d.best_on,lev:d.best_lev||'',forp:d.best_forp||'',ravara:d.best_ravara||'',sats:d.sats>0?Number(d.sats):null}; }
 async function loadDefaults(){
@@ -717,20 +781,64 @@ async function loadStock(){
   if(P.mode==='server'){ const r=await fetchStockRemote(); if(r){ STOCK=r.stock; BUF=r.buf; } }
 }
 let loadingDay=false;
+/** Merge remote prep into local without wiping queued offline edits. Pure helper for tests. */
+function mergePrepRemote(localStates, remoteLines, snap){
+  const conflictIds=[];
+  const merged={};
+  const ids=new Set([...Object.keys(localStates||{}),...Object.keys(remoteLines||{}),...Object.keys(snap||{})]);
+  for(const id of ids){
+    const loc=localStates[id];
+    const rem=remoteLines[id];
+    const sn=snap[id];
+    const locStr=loc==null?null:JSON.stringify(loc);
+    const remStr=rem==null?null:JSON.stringify(rem);
+    const dirty=locStr!=null&&sn!=null&&locStr!==sn;
+    const remoteChanged=remStr!=null&&sn!=null&&remStr!==sn;
+    if(dirty&&remoteChanged&&locStr!==remStr){ conflictIds.push(id); merged[id]=loc; }
+    else if(dirty) merged[id]=loc;
+    else if(rem!=null) merged[id]=rem;
+    else if(loc!=null) merged[id]=loc;
+  }
+  return {merged, conflictIds};
+}
 async function loadDay(){
   loadingDay=true; document.body.classList.add('loading');
   await loadConfig(); await loadDefaults();
   prep=blankPrep(); checked={};
-  let remote=null;
+  let remote=null, netFail=false;
   try{
     const r=await afetch('api/state?day='+dayKey(),{cache:'no-store'});
-    if(r.ok){ const j=await r.json(); if(j&&j.lines) remote=j.lines; }
-  }catch(e){}
-  if(remote){ P.mode='server'; for(const p of prep){ if(remote[p.id]) applyLine(p,remote[p.id]); } }
-  else { P.mode='lokal'; try{ const m=JSON.parse(localStorage.getItem(tkey('powr_state')+'_'+dayKey())||'null'); if(m) for(const p of prep){ if(m[p.id]) applyLine(p,m[p.id]); } }catch(e){} }
+    if(r.status===503){ netFail=true; }
+    else if(r.ok){ const j=await r.json(); if(j&&j.lines) remote=j.lines; }
+    else netFail=true;
+  }catch(e){ netFail=true; }
+  let localMap=null;
+  try{ localMap=JSON.parse(localStorage.getItem(tkey('powr_state')+'_'+dayKey())||'null'); }catch(e){}
+  if(remote){
+    P.mode='server'; P.offline=false;
+    for(const p of prep){ if(remote[p.id]) applyLine(p,remote[p.id]); }
+  } else if(AUTH.ok && (localMap || netFail)){
+    // Stay in server mode so checkoffs keep queuing for sync when network returns.
+    P.mode='server'; P.offline=!!netFail || (typeof navigator!=='undefined'&&!navigator.onLine);
+    if(localMap) for(const p of prep){ if(localMap[p.id]) applyLine(p,localMap[p.id]); }
+  } else {
+    P.mode='lokal';
+    if(localMap) for(const p of prep){ if(localMap[p.id]) applyLine(p,localMap[p.id]); }
+  }
   await loadStock(); await loadOrderLog(); await loadOrderSnapshot(); await loadTypdagar();
   if(AUTH.ok) loadCooks();
-  P.snap={}; const cur=allStates(); for(const id in cur) P.snap[id]=JSON.stringify(cur[id]);
+  P.snap={}; const afterRemote=allStates(); for(const id in afterRemote) P.snap[id]=JSON.stringify(afterRemote[id]);
+  // Prefer cached local edits over freshly fetched remote, keep them dirty for push.
+  if(remote&&localMap&&P.mode==='server'){
+    const snapGuess={}; for(const id in remote) snapGuess[id]=JSON.stringify(remote[id]);
+    const {merged, conflictIds}=mergePrepRemote(localMap, remote, snapGuess);
+    for(const p of prep){ if(merged[p.id]) applyLine(p,merged[p.id]); }
+    // snap stays at remote baseline so differing local fields remain queued.
+    P.snap=snapGuess;
+    for(const id in afterRemote) if(!(id in P.snap)) P.snap[id]=JSON.stringify(afterRemote[id]);
+    if(conflictIds.length) P.conflict={ids:conflictIds, at:Date.now()};
+    if(hasLocalDirty()){ if(P.timer) clearTimeout(P.timer); P.timer=setTimeout(pushDirty,350); }
+  }
   loadingDay=false; document.body.classList.remove('loading');
   render(); setStat();
 }
@@ -783,6 +891,8 @@ function assigneeLabel(p){
 }
 async function pollRemote(){
   if(P.mode!=='server'||P.timer||P.inflight||document.hidden) return;
+  if(P.offline||(typeof navigator!=='undefined'&&!navigator.onLine)) return;
+  if(hasLocalDirty()||P.failed) return; // never overwrite queued offline edits
   const ae=document.activeElement; if(ae&&['INPUT','SELECT','TEXTAREA'].includes(ae.tagName)) return;
   if(document.getElementById('modal').classList.contains('open')) return;
   if(!SK.timer&&!Object.keys(SK.pend).length&&!Object.keys(SK.bpend).length){
@@ -791,20 +901,27 @@ async function pollRemote(){
   }
   if(!OLK.timer&&!Object.keys(OLK.pend).length){ const ro=await fetchOlRemote(); if(ro&&skey(ro)!==skey(OL)){ OL=ro; olLocalSave(); render(); } }
   try{
-    const r=await afetch('api/state?day='+dayKey(),{cache:'no-store'}); if(!r.ok) return;
+    const r=await afetch('api/state?day='+dayKey(),{cache:'no-store'}); if(!r.ok){ if(r.status===503){ P.offline=true; setStat(); } return; }
+    P.offline=false;
     const remote=(await r.json()).lines||{};
     if(defMode==='server' && !defTimer){ try{ const rd=await afetch('api/defaults',{cache:'no-store'}); if(rd.ok){ const jd=await rd.json(); const nd={}; for(const id in (jd.lines||{})) nd[id]=mapDef(jd.lines[id]); if(skey(nd)!==skey(DEF)){ DEF=nd; try{ localStorage.setItem(tkey('powr_defaults'),JSON.stringify(DEF)); }catch(e){} reflow(); render(); } } }catch(e){} }
     if(CF.mode==='server' && !CF.timer && !Object.keys(CF.pend).length){ const rs=await Promise.all(['layout','suppliers','thresholds'].map(fetchCfg)); if(rs.every(r=>r.ok)){ let ch=false; ['layout','suppliers','thresholds'].forEach((k,n)=>{ if(rs[n].version!==(CF.ver[k]==null?null:CF.ver[k])){ adoptCfg(k,rs[n].value,rs[n].version); ch=true; } }); if(ch){ reflow(); render(); } } }
+    if(hasLocalDirty()||P.timer||P.inflight) return;
+    const local=allStates();
+    const {merged, conflictIds}=mergePrepRemote(local, remote, P.snap);
+    if(conflictIds.length){ P.conflict={ids:conflictIds, at:Date.now()}; setConflictUi(); setStat(); return; }
     const next=blankPrep(), nc={}; const keep=checked; checked=nc;
-    for(const p of next){ if(remote[p.id]) applyLine(p,remote[p.id]); }
+    for(const p of next){ if(merged[p.id]) applyLine(p,merged[p.id]); }
     const ns={}; next.forEach(p=>{ns[p.id]=JSON.stringify(lineState(p));});
-    checked=keep; const cs=allStates();
-    const changed=Object.keys(ns).some(id=>ns[id]!==JSON.stringify(cs[id]));
-    if(changed && !P.timer && !P.inflight){ prep=next; checked=nc; P.snap=ns; localStorage.setItem(tkey('powr_state')+'_'+dayKey(),JSON.stringify(allStates())); render(); }
-  }catch(e){}
+    checked=keep;
+    const changed=Object.keys(ns).some(id=>ns[id]!==JSON.stringify(local[id]||null));
+    if(changed && !P.timer && !P.inflight && !hasLocalDirty()){ prep=next; checked=nc; P.snap=ns; localStorage.setItem(tkey('powr_state')+'_'+dayKey(),JSON.stringify(allStates())); render(); }
+  }catch(e){ P.offline=typeof navigator!=='undefined'?!navigator.onLine:true; setStat(); }
   await pollPendingSuggestions();
 }
 setInterval(pollRemote,5000);
+window.addEventListener('online',()=>markOnline(true));
+window.addEventListener('offline',()=>markOnline(false));
 async function setDay(n){ if(SK.timer){ clearTimeout(SK.timer); await pushStock(); } dayOff+=n; localStorage.setItem('powr_dayoff',String(dayOff)); loadDay(); }
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -3026,9 +3143,16 @@ syncAdminRoute();
 render(); authLoad();
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('/sw.js').catch(()=>{});
+    navigator.serviceWorker.register('/sw.js').then(reg=>{
+      try{ if(reg&&reg.update) reg.update(); }catch(e){}
+    }).catch(()=>{});
+  });
+  navigator.serviceWorker.addEventListener('message',ev=>{
+    const d=ev&&ev.data; if(!d) return;
+    if(d.type==='SW_ACTIVATED'||d.type==='ONLINE_HINT'){ if(navigator.onLine) markOnline(true); }
   });
 }
+setOfflineUi(); setStat();
 </script>
 </body>
 </html>
