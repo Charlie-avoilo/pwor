@@ -230,6 +230,11 @@ body[data-role=admin] .rolebar{border-left-color:#1d4ed8;background:#eef3ff}
 .howto{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13px;color:#444;margin:8px 2px 10px}
 .howto .k{display:inline-block;min-width:26px;text-align:center;border:1.5px solid #b91c1c;border-radius:4px;color:#b91c1c;padding:0 5px;margin-right:4px;background:#fff1f1}
 .howto a{margin-left:auto;color:#1d4ed8}
+.howtofold{display:block}
+.howtofold summary{cursor:pointer;font-weight:700;min-height:36px;padding:6px 2px;list-style:none}
+.howtofold summary::-webkit-details-marker{display:none}
+.howtofold[open]{display:flex}
+@media(min-width:521px){.howtofold summary{display:none}}
 .typdag{margin:0 0 12px}
 .typdag .tplrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
 .typdag select,.typdag input[type=text]{min-height:44px;padding:8px 10px;border:1px solid #cfc9bf;border-radius:10px;font:inherit;background:#fff;flex:1 1 160px;min-width:140px}
@@ -351,7 +356,125 @@ main{padding-bottom:96px}
 .supf label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mut)}
 .supf input{min-height:40px;padding:4px 8px;font-size:15px;width:100%}
 @media print{.rolebar,.dock,.howto{display:none!important}}
-@media(max-width:520px){nav.tabs button{font-size:14px;padding:8px 4px;min-height:40px}.banner{font-size:11.5px;padding:4px 10px}.rolebar{font-size:13px;padding:5px 12px}.howto{font-size:12px}.pstat{font-size:11px;padding:2px 14px}}
+/* Sticky station tabs (Lucka/Grill/Fritös/Lunch) — offset set by syncStickyTop() */
+.pgtabs.sticky{position:sticky;top:var(--sticky-top,0);z-index:4;background:var(--bg);padding:6px 0 8px;margin:0 0 8px;border-bottom:1px solid var(--line);box-shadow:0 6px 10px -8px rgba(31,35,40,.28)}
+.pgtabs.sticky .pgn{vertical-align:middle}
+html{overflow-x:clip}
+body{overflow-x:clip;max-width:100vw}
+main{max-width:100%;min-width:0}
+.paper,.sheetcols,.col,.supcols,.supcol,.admsec,.login,.pingate{min-width:0;max-width:100%}
+.tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;margin-top:8px}
+.tblwrap table{margin-top:0!important;min-width:280px}
+.supcol .tblwrap th:last-child,.supcol .tblwrap td.r{white-space:nowrap}
+@media(max-width:520px){
+  :root{--touch:44px}
+  header{padding:8px 10px 6px}
+  .logo{font-size:18px}
+  .logo small{display:none}
+  .top{gap:8px}
+  .tenant{width:100%;justify-content:flex-start;gap:6px}
+  .tenname{max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .roles{order:3}
+  .roles button{padding:8px 12px;min-height:var(--touch);font-size:14px}
+  nav.tabs{gap:4px;margin-top:6px;flex-wrap:wrap;overflow:visible}
+  nav.tabs button{flex:1 1 calc(50% - 4px);font-size:13px;padding:8px 8px;min-height:var(--touch);white-space:nowrap;border-radius:10px}
+  body[data-admin="1"] nav.tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;padding-bottom:2px}
+  body[data-admin="1"] nav.tabs button{flex:0 0 auto;border-radius:10px}
+  .banner{font-size:11.5px;padding:4px 10px}
+  .rolebar{font-size:13px;padding:5px 10px}
+  .howto{font-size:12px;gap:4px 10px}
+  .pstat{font-size:11px;padding:2px 10px}
+  main,.main{padding:10px 8px 100px}
+  main.wide{padding:10px 6px 100px}
+  /* Login */
+  .login{margin:12px auto;padding:14px 12px;width:100%}
+  .login h2{font-size:22px}
+  .login input,.login select{min-height:var(--touch);font-size:16px;padding:10px 12px}
+  .login .btn{min-height:52px;font-size:17px}
+  .login .hint{font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+  .login code{font-size:11px;word-break:break-all}
+  /* Admin PIN — keep large centered keypad feel */
+  .pingate{margin:16px auto;padding:16px 14px;width:100%}
+  .pingate input{min-height:56px;font-size:24px;letter-spacing:8px}
+  .pingate .btn{min-height:52px;font-size:17px}
+  .admf input{min-height:var(--touch);font-size:16px;letter-spacing:normal}
+  /* Station tabs */
+  .pgtabs{gap:4px;margin:0 0 8px}
+  .pgtabs button{flex:1 1 0;min-width:0;min-height:var(--touch);font-size:14px;padding:8px 2px}
+  .pgtabs.sticky{margin-left:-6px;margin-right:-6px;padding-left:6px;padding-right:6px}
+  /* Prep / förslag rows: denser but tappable */
+  .paper{padding:4px 2px 2px}
+  .paperhead{gap:6px;padding-bottom:4px;margin-bottom:6px}
+  .paperhead b{font-size:15px;letter-spacing:.4px}
+  .paperhead span{font-size:12px}
+  .daynav button{min-width:var(--touch);min-height:var(--touch)}
+  .pl{grid-template-columns:minmax(0,1.05fr) minmax(118px,.9fr)}
+  .pl>div{padding:6px 4px;gap:4px;font-size:14px;min-height:40px}
+  .pl.hd>div{min-height:28px;font-size:11px}
+  .pl.hd{font-size:11px}
+  .pl input[type=text],.pl input[type=number]{font-size:16px;min-height:36px}
+  .pl input[type=checkbox]{width:28px;height:28px}
+  .xb,.xs-mark{width:40px;height:40px;font-size:17px;border-radius:6px}
+  .pst{min-height:40px;padding:6px 10px;font-size:13px}
+  .statctl{gap:6px;flex-wrap:wrap}
+  .pl .gn input.pk{width:52px!important}
+  .asgn select{min-height:40px;font-size:14px;padding:4px 6px}
+  .linkbtn{min-height:40px;padding:6px 0;font-size:13px;display:inline-flex;align-items:center}
+  .sugdec{grid-template-columns:1fr}
+  .sugdec>div{min-height:40px;padding:8px 6px}
+  .sugdec .acts{justify-content:flex-start;gap:8px}
+  .sugdec .acts .btn{min-height:var(--touch);padding:8px 12px;font-size:14px}
+  /* Order underlag: stacked suppliers + readable rows */
+  .supcols{gap:10px}
+  .supcol{padding:10px;margin:0}
+  .supcol h3{font-size:17px}
+  .supcol table{font-size:13px;width:100%}
+  .supcol .tblwrap{overflow:visible}
+  .supcol .tblwrap table{min-width:0}
+  .supcol thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .supcol tbody,.supcol tr,.supcol td{display:block;width:100%}
+  .supcol tr.sech td{padding-top:10px}
+  .supcol tr:not(.sech){border-top:1px solid var(--line);padding:8px 0}
+  .supcol tr:not(.sech) td{border:0;padding:2px 0}
+  .supcol tr:not(.sech) td.r{text-align:left;padding-top:4px}
+  .supcol tr:not(.sech) td.r::before{content:"Antal";display:block;font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+  .supcol .pn{font-size:15px}
+  .supcol .qty{font-size:16px}
+  .supcol input[type=number]{min-height:var(--touch);width:72px!important;font-size:16px}
+  .orderexport{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .orderexport .btn{flex:none;width:100%;min-height:var(--touch);margin:0}
+  .orderexport .btn:first-child,.orderexport .btn:last-child{grid-column:1/-1}
+  .lockbar{padding:10px;gap:10px}
+  .lockbar .btn{min-height:var(--touch);flex:1 1 140px}
+  .tenant .btn.sm{min-height:40px;padding:6px 12px;font-size:13px}
+  .legend2{font-size:12px;line-height:1.7}
+  .sumstrip{gap:6px}
+  /* Cook todo + dock */
+  .todol{gap:8px}
+  .todol input,.todopst .pst{min-height:var(--touch)}
+  .todoc{min-height:var(--touch);font-size:16px}
+  .dock{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+  .dockin{flex-wrap:wrap;gap:8px}
+  .dockin .btn{flex:1 1 100%;min-height:var(--touch)}
+  .docktx{flex:1 1 auto}
+  /* Admin editors */
+  .admbar{gap:8px}
+  .admbar input[type=search]{min-height:var(--touch);font-size:16px}
+  .arname,.artyp,.arsum,.mv{min-height:40px}
+  .mv{width:40px;height:40px}
+  .areditor input,.areditor select,.admadd input,.admadd select,.supf input{min-height:var(--touch);font-size:16px}
+  .aract .btn,.admadd .btn{min-height:var(--touch)}
+  .audf input,.audf select{min-height:var(--touch);font-size:16px}
+  .stkrow input,.stkrow select,.stkadd input{min-height:var(--touch);font-size:16px}
+  .typdag select,.typdag input[type=text],.typdag .btn{min-height:var(--touch);font-size:16px}
+  .modal .sheet{padding:14px 12px calc(14px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
+}
+@media(max-width:390px){
+  .pgtabs button{font-size:13px;letter-spacing:-.01em}
+  .pl{grid-template-columns:minmax(0,1fr) minmax(108px,.85fr)}
+  .roles button{padding:8px 10px}
+  nav.tabs button{font-size:12.5px;padding:8px 8px}
+}
 </style>
 </head>
 <body>
@@ -1068,6 +1191,7 @@ function render(){
     document.getElementById('dock').innerHTML='';
     document.getElementById('dock').style.display='none';
     ['Chef','Kock'].forEach(n=>document.getElementById('role'+n).style.display='none');
+    syncStickyTop();
     return;
   }
   ['Chef','Kock'].forEach(n=>document.getElementById('role'+n).style.display='');
@@ -1079,7 +1203,7 @@ function render(){
   const cur=rs.find(r=>r.slug===AUTH.restaurant);
   ten.innerHTML='<span class="tenlbl">Inloggad:</span><span class="tenname">'+esc((cur&&cur.namn)||AUTH.restaurant)+'</span>'+
     (rs.length>1?('<select class="tensel" onchange="switchRestaurant(this.value)" aria-label="Byt restaurang">'+rs.map(r=>`<option value="${esc(r.slug)}" ${r.slug===AUTH.restaurant?'selected':''}>${esc(r.namn)}</option>`).join('')+'</select>'):'')+
-    '<button class="btn sec sm" onclick="openAccount()" style="min-height:34px">Konto</button><button class="btn sec sm" onclick="authLogout()" style="min-height:34px">Logga ut</button>';
+    '<button class="btn sec sm" onclick="openAccount()">Konto</button><button class="btn sec sm" onclick="authLogout()">Logga ut</button>';
   ['Chef','Kock'].forEach(n=>document.getElementById('role'+n).classList.toggle('on',role===n.toLowerCase()));
   document.body.dataset.role=role; document.body.dataset.admin=ADMINPAGE?'1':'';
   document.getElementById('leaveAdmin').style.display=ADMINPAGE?'':'none';
@@ -1088,8 +1212,14 @@ function render(){
   const gated=ADMINPAGE&&!admAuthed();
   const onKonto=ACCOUNTPAGE&&!ADMINPAGE;
   document.body.dataset.tab=onKonto?'konto':(ADMINPAGE?(gated?'pin':tab):tab);
-  const tabs = onKonto||gated ? [] : role==='chef' ? [['lista','1. Preplista'],['bestall','2. Beställningsunderlag'],['logg','3. Faktiskt beställt'],['forslag','4. Förslag']]
-    : role==='kock' ? [['prep','Dagens prep'],['forslag','Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader','Preplistans rader'],['rav','Råvaror'],['lev','Leverantörer'],['gr','Gränsvärden'],['std','Standardförslag'],['konton','Konton'],['audit','Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
+  const narrow=window.matchMedia('(max-width:520px)').matches;
+  const tabs = onKonto||gated ? [] : role==='chef' ? [
+      ['lista', narrow?'1. Prep':'1. Preplista'],
+      ['bestall', narrow?'2. Beställ':'2. Beställningsunderlag'],
+      ['logg', narrow?'3. Logg':'3. Faktiskt beställt'],
+      ['forslag', narrow?'4. Förslag':'4. Förslag']
+    ]
+    : role==='kock' ? [['prep', narrow?'Prep':'Dagens prep'],['forslag', narrow?'Förslag':'Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader',narrow?'Rader':'Preplistans rader'],['rav','Råvaror'],['lev',narrow?'Lev.':'Leverantörer'],['gr',narrow?'Gräns':'Gränsvärden'],['std',narrow?'Std':'Standardförslag'],['konton','Konton'],['audit',narrow?'Logg':'Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
     const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
       ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
@@ -1115,7 +1245,15 @@ function render(){
   document.getElementById('dock').style.display = document.getElementById('dock').innerHTML ? '' : 'none';
   if(onKonto) document.getElementById('foot').innerHTML='';
   if(focusStock){ const el=document.getElementById('stk-'+encodeURIComponent(focusStock)); focusStock=null; if(el){ el.focus(); el.scrollIntoView({block:'center'}); } }
+  syncStickyTop();
 }
+function syncStickyTop(){
+  const h=document.querySelector('header');
+  const top=h?Math.ceil(h.getBoundingClientRect().height):0;
+  document.documentElement.style.setProperty('--sticky-top', top+'px');
+}
+window.addEventListener('resize', syncStickyTop, {passive:true});
+window.addEventListener('orientationchange', ()=>setTimeout(syncStickyTop,50));
 let weekT=null, WEEKDIRTY=true;
 function loadWeekSoon(){ if(weekT||weekLoading||P.mode!=='server') return; weekT=setTimeout(()=>{ weekT=null; loadWeek(); },300); }
 function dockHtml(){
@@ -1225,7 +1363,7 @@ function paperSheet(mode){
     ? `<b>FÖRSLAG IMORGON · ${esc(pgName(sidaNr).toUpperCase())}</b><span class="daynav">Imorgon: ${esc(labelForKey(tomorrowKey()))}</span>`
     : `<b>PREPLISTA · ${esc(pgName(sidaNr).toUpperCase())}</b><span class="daynav"><button class="noprint" onclick="setDay(-1)" aria-label="Föregående dag">◀</button> Prepdag: ${esc(dateLabel())} <button class="noprint" onclick="setDay(1)" aria-label="Nästa dag">▶</button></span>`;
   return `<datalist id="sugg">${SUGG.map(x=>`<option value="${x}">`).join('')}</datalist>
-    <div class="pgtabs noprint">${PAGENR.map(n=>`<button class="${sidaNr===n?'on':''}" onclick="setSida(${n})">${pgName(n)}${cnt(n)?` <span class="pgn">${cnt(n)}</span>`:''}</button>`).join('')}</div>
+    <div class="pgtabs sticky noprint" role="tablist" aria-label="Station">${PAGENR.map(n=>`<button class="${sidaNr===n?'on':''}" onclick="setSida(${n})">${pgName(n)}${cnt(n)?` <span class="pgn">${cnt(n)}</span>`:''}</button>`).join('')}</div>
     <div class="paper"><div class="paperhead">${head}</div>${pages}</div>`;
 }
 function orderAdd(v){ const i=Number(v); if(!prep[i]) return; prep[i].x=true; toggleBest(i,true); }
@@ -1344,7 +1482,8 @@ async function deleteTypdag(){
   }catch(e){ TPL.err='Kunde inte ta bort mallen just nu.'; render(); }
 }
 function chefList(){
-  return `${sugBanner()}<div class="howto noprint"><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span><b class="k">Pågår</b>/<b class="k">Klar</b> syns för hela brigaden</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></div>
+  const howOpen=window.matchMedia('(min-width:521px)').matches?' open':'';
+  return `${sugBanner()}<details class="howto howtofold noprint"${howOpen}><summary>Så funkar preplistan</summary><span><b class="k">X</b> göra ny idag</span><span><b class="k">sats</b> antal satser (förifyllt från Admin, ändra vid behov)</span><span><b class="k">Pågår</b>/<b class="k">Klar</b> syns för hela brigaden</span><span>Tilldela kock valfritt · receptkort via radnamn</span><span>Beställer gör du i Beställningsunderlaget</span></details>
   ${typdagCard()}
   ${paperSheet('chef')}
   <div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button><button class="btn sec" onclick="resetAll()">Nollställ dagens lista</button></div>`;
@@ -2128,7 +2267,7 @@ function supColumn(s,c,readOnly){
   const nFlag=c.calc.filter(l=>(l.flags||[]).length).length;
   const cnt=`<span class="chip">${n} ${n===1?'rad':'rader'}</span>${kolla.length?`<span class="chip warn">${kolla.length} kolla lager</span>`:''}${nFlag?`<span class="chip bad">${nFlag} flaggade</span>`:''}${s===NOLEV?`<span class="chip bad">saknar leverantör</span>`:''}`;
   return `<section class="card sup supcol${s===NOLEV?' problemcard':''}"><h3>${esc(s)}</h3><div class="supchips">${cnt}</div>${head}${ss?`<div class="hint" style="margin-top:6px">${esc(ss)}</div>`:''}
-    <table style="margin-top:8px"><tr><th>Produkt</th><th>Antal</th></tr>${rows}</table></section>`;
+    <div class="tblwrap"><table><thead><tr><th>Produkt</th><th>Antal</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 function lockBarHtml(showingLocked){
   const canLock=['admin','chef'].includes(AUTH.role);
@@ -2237,8 +2376,8 @@ function cookView(){
   const head=`<div class="sumstrip"><div><h2 style="margin:0">Dagens prep</h2><span class="hint">${esc(dateLabel())}${going?` · ${going} pågår`:''}</span></div>
     <span class="daynav"><button onclick="setDay(-1)" aria-label="Föregående dag">◀</button> <button onclick="setDay(1)" aria-label="Nästa dag">▶</button></span></div>${ptsHint}
     <div class="bar"><i style="width:${pct}%"></i></div>
-    <div class="pgtabs noprint" style="margin-top:10px"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>
-    ${cookFull?'':`<div class="pgtabs noprint" style="margin-top:6px"><button class="${cookFilter==='alla'?'on':''}" onclick="setCookFilter('alla')">Alla</button><button class="${cookFilter==='mina'?'on':''}" onclick="setCookFilter('mina')">Mina${mineN?` <span class="pgn">${mineN}</span>`:''}</button></div>
+    <div class="pgtabs noprint" style="margin-top:10px" role="tablist" aria-label="Vy"><button class="${cookFull?'':'on'}" onclick="setCookFull(false)">Att göra</button><button class="${cookFull?'on':''}" onclick="setCookFull(true)">Hela arket</button></div>
+    ${cookFull?'':`<div class="pgtabs noprint" style="margin-top:6px" role="tablist" aria-label="Filter"><button class="${cookFilter==='alla'?'on':''}" onclick="setCookFilter('alla')">Alla</button><button class="${cookFilter==='mina'?'on':''}" onclick="setCookFilter('mina')">Mina${mineN?` <span class="pgn">${mineN}</span>`:''}</button></div>
     <p class="hint noprint" style="margin:6px 2px 0">Status: tom · pågår · klar. Tilldelning är valfri — du kan sätta status utan att vara tilldelad.</p>`}`;
   if(cookFull) return head+paperSheet('kock')+`<div class="actions noprint" style="margin:0 0 12px"><button class="btn sec" onclick="window.print()">Skriv ut alla fyra sidorna</button></div>`;
   if(!allTodo.length) return head+`<div class="card empty"><b>Inget att göra ännu.</b><br>Kökschefen har inte kryssat något för den här dagen.</div>`;
@@ -2432,7 +2571,7 @@ function chefReviewPaper(){
   const cnt=n=>blankPrep().filter(p=>p.sida===n&&by[p.id]).reduce((a,p)=>a+(by[p.id].length),0);
   const pages=PAGENR.map(n=>`<div class="sida ${sidaNr===n?'on':''}" id="sida${n}"><div class="sheetcols">${chefReviewColHtml(n,0)}${chefReviewColHtml(n,1)}</div></div>`).join('');
   const head=`<b>FÖRSLAG IMORGON · ${esc(pgName(sidaNr).toUpperCase())}</b><span class="daynav">Imorgon: ${esc(labelForKey(tomorrowKey()))}</span>`;
-  return `<div class="pgtabs noprint">${PAGENR.map(n=>`<button class="${sidaNr===n?'on':''}" onclick="setSida(${n})">${pgName(n)}${cnt(n)?` <span class="pgn">${cnt(n)}</span>`:''}</button>`).join('')}</div>
+  return `<div class="pgtabs sticky noprint" role="tablist" aria-label="Station">${PAGENR.map(n=>`<button class="${sidaNr===n?'on':''}" onclick="setSida(${n})">${pgName(n)}${cnt(n)?` <span class="pgn">${cnt(n)}</span>`:''}</button>`).join('')}</div>
     <div class="paper"><div class="paperhead">${head}</div>${pages}</div>`;
 }
 async function loadChefSuggestions(){
@@ -2658,7 +2797,7 @@ function adminRows(){
   const opts=Object.keys(DATA.kalk.rav).sort((a,b)=>a.localeCompare(b,'sv')).map(r=>`<option value="${esc(r)}">`).join('');
   return `<datalist id="ravlist2">${opts}</datalist>
     <div class="admintro card"><b>Preplistans upplägg och standard.</b> Här lägger du till, byter namn på och sorterar rader, väljer typ och sätter standard för beställs, leverantör, förpackning och "Beställs som". Allt gäller alla dagar. Dagens ifyllnad (X, satser, kommentar) görs i Kökschef-vyn.</div>
-    <div class="admbar"><div class="pgtabs admpg" style="margin:0;flex:1 1 320px">${PAGENR.map(n=>`<button class="${admPage===n?'on':''}" onclick="admPage=${n};render()">${pgName(n)}</button>`).join('')}</div>
+    <div class="admbar"><div class="pgtabs sticky admpg" style="margin:0;flex:1 1 320px" role="tablist" aria-label="Station">${PAGENR.map(n=>`<button class="${admPage===n?'on':''}" onclick="admPage=${n};render()">${pgName(n)}</button>`).join('')}</div>
       <input type="search" id="admq" placeholder="Sök rad eller sektion" value="${esc(admQ)}" oninput="admQ=this.value;admSearch()" aria-label="Sök rad">
       <span id="admtoast" class="hint" role="status">${esc(admToast)}</span></div>
     <div class="admcols" id="admcols">${cols}</div>
