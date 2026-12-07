@@ -1,4 +1,4 @@
-/** POWR-18: Admin råvara CRUD via app_config.ravara (no 017 migration). */
+/** POWR-18: Admin råvara CRUD via app_config.ravara (not recipe_catalog / 017). */
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -9,6 +9,8 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const html = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
 const server = fs.readFileSync(path.join(root, "server.mjs"), "utf8");
 const migs = fs.readdirSync(path.join(root, "migrations"));
+const mig017 = migs.find((f) => /^017_/.test(f));
+const mig017Body = mig017 ? fs.readFileSync(path.join(root, "migrations", mig017), "utf8") : "";
 
 let bad = 0;
 const ok = (n, c, x) => {
@@ -16,7 +18,7 @@ const ok = (n, c, x) => {
   if (!c) bad++;
 };
 
-ok("no 017 migration", migs.filter((f) => /^017_/.test(f)).length === 0);
+ok("ravara not in 017 migration", !mig017 || !/ravara/i.test(mig017Body));
 ok("server kitchenKeys ravara", /kitchenKeys = \[[^\]]*\"ravara\"/.test(server) || /"ravara"/.test(server) && /kitchenKeys/.test(server));
 ok("server ravara normalize", /if \(key === "ravara"\)/.test(server));
 ok("ui ensureRav", html.includes("function ensureRav"));
