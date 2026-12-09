@@ -475,6 +475,32 @@ main{max-width:100%;min-width:0}
   .roles button{padding:8px 10px}
   nav.tabs button{font-size:12.5px;padding:8px 8px}
 }
+/* POWR-19 recept Admin — separate block so #24 mobile CSS merges cleanly */
+.admrec-meta{display:grid;gap:8px;margin-bottom:10px}
+.admrec-lines{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.admrec-line{display:grid;grid-template-columns:1fr;gap:6px;padding:8px;border:1px solid var(--line);border-radius:10px;background:#faf9f7}
+.admrec-line .rlrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.admrec-line input[type=text],.admrec-line input[type=number],.admrec-line select{min-height:40px;font:inherit;padding:6px 8px;border:1px solid #cfc9bf;border-radius:8px;background:#fff;flex:1 1 100px;min-width:0}
+.admrec-line .rlacts{display:flex;gap:4px;flex-wrap:wrap}
+.admrec-line .rlacts .mv{width:36px;height:36px}
+.admrec-yield{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.admrec-yield label{flex:1 1 120px;min-width:0}
+@media(min-width:560px){
+  .admrec-meta{grid-template-columns:1fr 1fr}
+  .admrec-line{grid-template-columns:minmax(0,1.4fr) minmax(70px,.5fr) minmax(70px,.5fr) auto}
+  .admrec-line .rlrow{display:contents}
+  .admrec-line .rlnote{grid-column:1/-1}
+}
+@media(max-width:520px){
+  .admrec-line{padding:10px 8px}
+  .admrec-line input[type=text],.admrec-line input[type=number],.admrec-line select{min-height:44px;font-size:16px}
+  .admrec-line .rlacts .btn,.admrec-line .rlacts .mv{min-height:40px}
+  .admrec-yield input,.admrec-yield select{min-height:44px;font-size:16px}
+}
+@media(max-width:390px){
+  .admrec-line{gap:8px}
+  .admrec-meta label{font-size:13px}
+}
 </style>
 </head>
 <body>
@@ -585,6 +611,8 @@ let defMode = 'lokal', defPend = {}, defTimer = null;
 let CFG_STD=null; const STD0=JSON.parse(JSON.stringify(DATA.kalk.std||{}));
 let CFG_THR=null; let CFG_SETTINGS=null;
 let CFG_RAV=null; const RAV0=JSON.parse(JSON.stringify(DATA.kalk.rav||{}));
+let CFG_RECIPES=null; const REC0=JSON.parse(JSON.stringify(DATA.recipes||{}));
+const REC={mode:'lokal',ver:null,pend:false,timer:null};
 const KDEF={thresh:DATA.kalk.thresh,dev:DATA.kalk.dev};
 const AUDIT_DAYS_DEF=90, AUDIT_DAYS_MIN=7, AUDIT_DAYS_MAX=730;
 function auditDaysVal(){
@@ -691,6 +719,7 @@ function effStd(){
 }
 function applyConfig(){ migrateLayout(CFG_LAYOUT); DATA.kalk.std=effStd(); SHEET=(CFG_LAYOUT&&CFG_LAYOUT.sheet)||DATA.sheet; BASE=(CFG_LAYOUT&&CFG_LAYOUT.prep)||DATA.prep; SUP=CFG_SUP||DATA.sup;
   DATA.kalk.rav=CFG_RAV||RAV0;
+  DATA.recipes=CFG_RECIPES||REC0;
   const k=CFG_THR&&Number(CFG_THR.kolla)>0?Number(CFG_THR.kolla)/100:KDEF.thresh, d=CFG_THR&&Number(CFG_THR.dev)>0?Number(CFG_THR.dev)/100:KDEF.dev;
   DATA.kalk.thresh=k; DATA.kalk.dev=d; }
 function skey(o){ return JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((a,x)=>{a[x]=v[x];return a;},{}):v); }
@@ -1045,9 +1074,77 @@ function mergePrepRemote(localStates, remoteLines, snap){
   }
   return {merged, conflictIds};
 }
+async function loadRecipes(){
+  let local=null;
+  try{ local=JSON.parse(localStorage.getItem(tkey('powr_recipes'))||'null'); }catch(e){}
+  try{
+    const r=await afetch('api/recipes',{cache:'no-store'});
+    if(r.ok){
+      const j=await r.json();
+      REC.mode='server';
+      CFG_RECIPES=j.value;
+      REC.ver=j.version==null?null:j.version;
+      try{
+        const k=tkey('powr_recipes');
+        if(CFG_RECIPES==null) localStorage.removeItem(k);
+        else localStorage.setItem(k,JSON.stringify(CFG_RECIPES));
+      }catch(e){}
+      applyConfig();
+      return;
+    }
+  }catch(e){}
+  CFG_RECIPES=local;
+  applyConfig();
+}
+function ensureRecipes(){ if(!CFG_RECIPES){ CFG_RECIPES=JSON.parse(JSON.stringify(REC0)); applyConfig(); } }
+function recipeCyclePath(catalog, start){
+  const visiting=new Set(), done=new Set(), path=[];
+  const dfs=(name)=>{
+    if(visiting.has(name)){ const i=path.indexOf(name); return path.slice(i).concat(name); }
+    if(done.has(name)) return null;
+    visiting.add(name); path.push(name);
+    const rec=catalog[name];
+    if(rec){ for(const row of rec.rader||[]){ if(row.sub){ const hit=dfs(row.ing); if(hit) return hit; } } }
+    path.pop(); visiting.delete(name); done.add(name); return null;
+  };
+  return dfs(start);
+}
+function recipeCatalogCycle(catalog){
+  for(const n of Object.keys(catalog||{})){ const hit=recipeCyclePath(catalog,n); if(hit) return hit; }
+  return null;
+}
+function recipesDone(msg){
+  try{
+    const k=tkey('powr_recipes');
+    if(CFG_RECIPES==null) localStorage.removeItem(k);
+    else localStorage.setItem(k,JSON.stringify(CFG_RECIPES));
+  }catch(e){}
+  applyConfig();
+  if(msg) admMsg(msg);
+  if(REC.mode==='server'){ REC.pend=true; if(REC.timer) clearTimeout(REC.timer); REC.timer=setTimeout(pushRecipes,500); }
+  render();
+}
+async function pushRecipes(){
+  REC.timer=null; if(!REC.pend) return; REC.pend=false;
+  const v=CFG_RECIPES;
+  try{
+    const r=v==null
+      ? await afetch('api/recipes',{method:'DELETE',headers:admHdr()})
+      : await afetch('api/recipes',{method:'PUT',headers:admHdr({'content-type':'application/json'}),body:JSON.stringify({value:v,base:REC.ver})});
+    if(r.status===401){ REC.pend=true; admExpired(); return; }
+    if(r.status===409){
+      const j=await r.json(); CFG_RECIPES=j.value; REC.ver=j.version==null?null:j.version;
+      try{ const k=tkey('powr_recipes'); if(CFG_RECIPES==null) localStorage.removeItem(k); else localStorage.setItem(k,JSON.stringify(CFG_RECIPES)); }catch(e){}
+      applyConfig(); admMsg('Någon annan ändrade recepten samtidigt. Din senaste ändring sparades inte.'); reflow(); render(); return;
+    }
+    if(r.status===400){ const j=await r.json().catch(()=>({})); REC.pend=true; admMsg(j.error||'Kunde inte spara receptet.'); render(); return; }
+    if(!r.ok) throw 0;
+    const j=await r.json(); REC.ver=j.version==null?null:j.version; admMsg('Sparat i databasen.');
+  }catch(e){ REC.pend=true; if(!REC.timer) REC.timer=setTimeout(pushRecipes,4000); admMsg('Kunde inte spara recept just nu, försöker igen.'); }
+}
 async function loadDay(){
   loadingDay=true; document.body.classList.add('loading');
-  await loadConfig(); await loadDefaults();
+  await loadConfig(); await loadRecipes(); await loadDefaults();
   prep=blankPrep(); checked={};
   let remote=null, netFail=false;
   try{
@@ -1150,6 +1247,7 @@ async function pollRemote(){
     const remote=(await r.json()).lines||{};
     if(defMode==='server' && !defTimer){ try{ const rd=await afetch('api/defaults',{cache:'no-store'}); if(rd.ok){ const jd=await rd.json(); const nd={}; for(const id in (jd.lines||{})) nd[id]=mapDef(jd.lines[id]); if(skey(nd)!==skey(DEF)){ DEF=nd; try{ localStorage.setItem(tkey('powr_defaults'),JSON.stringify(DEF)); }catch(e){} reflow(); render(); } } }catch(e){} }
     if(CF.mode==='server' && !CF.timer && !Object.keys(CF.pend).length){ const ks=['layout','suppliers','thresholds','ravara']; const rs=await Promise.all(ks.map(fetchCfg)); if(rs.every(r=>r.ok)){ let ch=false; ks.forEach((k,n)=>{ if(rs[n].version!==(CF.ver[k]==null?null:CF.ver[k])){ adoptCfg(k,rs[n].value,rs[n].version); ch=true; } }); if(ch){ reflow(); render(); } } }
+    if(REC.mode==='server' && !REC.timer && !REC.pend){ try{ const rr=await afetch('api/recipes',{cache:'no-store'}); if(rr.ok){ const jj=await rr.json(); if(jj.version!==(REC.ver==null?null:REC.ver)){ CFG_RECIPES=jj.value; REC.ver=jj.version==null?null:jj.version; try{ const k=tkey('powr_recipes'); if(CFG_RECIPES==null) localStorage.removeItem(k); else localStorage.setItem(k,JSON.stringify(CFG_RECIPES)); }catch(e){} applyConfig(); reflow(); render(); } } }catch(e){} }
     if(hasLocalDirty()||P.timer||P.inflight) return;
     const local=allStates();
     const {merged, conflictIds}=mergePrepRemote(local, remote, P.snap);
@@ -1174,7 +1272,7 @@ function setTab(t){ tab=t; if(t==='logg') WEEKDIRTY=true; if(t==='std') stdLoad(
 const ROLE_TXT={
   chef:{lista:'<b>Kökschef:</b> fyll i dagens prep. Tryck X på det som ska göras ny, kontrollera satserna och tilldela kock vid behov (valfritt). Öppna receptkort via radnamn. Spara som typdag eller fyll en tom dag från mall. Beställningar läggs i Beställningsunderlaget.',bestall:'<b>Kökschef:</b> underlag att ringa, mejla eller lägga i portalen från. Lås ögonblicksbilden innan du beställer så den inte ändras. Saknad leverantör, okänd omvandling och enhetsproblem syns tydligt. PWOR skickar ingenting.',logg:'<b>Kökschef:</b> skriv in vad du faktiskt beställde (valfritt). Jämförelsen mot underlaget visar hur testveckan går.',forslag:'<b>Kökschef:</b> granska kockarnas förslag till imorgon i samma lista som prep (Lucka/Grill/Fritös/Lunch). Godkänn eller avvisa per kock — flera kockar kan föreslå samma rad.'},
   kock:{prep:'<b>Kock:</b> bocka av det som är gjort och skriv kommentar vid behov. Filtrera till Mina om du vill se tilldelade poster — tilldelning krävs inte för att bocka av. Öppna receptkort från raden.',forslag:'<b>Kock:</b> fyll i förslaget som en preplista (Lucka/Grill/Fritös/Lunch). Gäller bara imorgon tills kökschefen godkänner.',poang:'<b>Kock:</b> ditt poängsaldo för den här restaurangen (visas bara när admin slagit på poängsystemet).'},
-  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentell topplista (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rav:'<b>Admin:</b> råvarukatalog med enhet, leverantör och förpackning. Gäller alla dagar.'}
+  admin:{audit:'<b>Admin:</b> se vem som ändrat vad och när.',std:'<b>Admin:</b> förslag på nya standardvärden från "Faktiskt beställt". Inget ändras förrän du godkänner.',pin:'<b>Admin:</b> byt PIN, sessionspolicy och kontoinställningar.',konton:'<b>Admin:</b> skapa konton för kökschef och kock och välj vad de får göra.',poang:'<b>Admin:</b> experimentell topplista (av som standard).',gate:'<b>Admin:</b> ange PIN för att fortsätta.',gr:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rader:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',lev:'<b>Admin:</b> inställningar som gäller alla dagar. Den dagliga ifyllnaden gör kökschefen i sin vy.',rav:'<b>Admin:</b> råvarukatalog med enhet, leverantör och förpackning. Gäller alla dagar.',rec:'<b>Admin:</b> receptkatalog med ingredienser, utbyte och metod. Gäller alla dagar.'}
 };
 function render(){
   const ten=document.getElementById('tenant');
@@ -1219,7 +1317,7 @@ function render(){
       ['logg', narrow?'3. Logg':'3. Faktiskt beställt'],
       ['forslag', narrow?'4. Förslag':'4. Förslag']
     ]
-    : role==='kock' ? [['prep', narrow?'Prep':'Dagens prep'],['forslag', narrow?'Förslag':'Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader',narrow?'Rader':'Preplistans rader'],['rav','Råvaror'],['lev',narrow?'Lev.':'Leverantörer'],['gr',narrow?'Gräns':'Gränsvärden'],['std',narrow?'Std':'Standardförslag'],['konton','Konton'],['audit',narrow?'Logg':'Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
+    : role==='kock' ? [['prep', narrow?'Prep':'Dagens prep'],['forslag', narrow?'Förslag':'Förslag imorgon'],...(MY_PTS.enabled?[['poang','Poäng']]:[])] : (AUTH.role==='admin'?[['rader',narrow?'Rader':'Preplistans rader'],['rav','Råvaror'],['rec','Recept'],['lev',narrow?'Lev.':'Leverantörer'],['gr',narrow?'Gräns':'Gränsvärden'],['std',narrow?'Std':'Standardförslag'],['konton','Konton'],['audit',narrow?'Logg':'Ändringslogg'],...(pointsEnabled()?[['poang','Poäng']]:[]),['pin','PIN']]:[]);
   document.getElementById('tabs').innerHTML = tabs.map(([k,l])=>{
     const badge=(k==='forslag'&&role==='chef'&&SUG.pendingCount>0)
       ? ` <span class="tabbadge" aria-label="${SUG.pendingCount} öppna förslag till imorgon">${SUG.pendingCount}</span>` : '';
@@ -2937,6 +3035,229 @@ function adminRav(){
       <p class="hint">Förpackningsstorlek och buffert kan fyllas i efteråt. Lagersaldo sätts per dag, inte här.</p></div>
     ${custom?`<p style="margin-top:14px"><button class="btn danger" onclick="admResetRav()">Återställ katalogen till startvärden</button></p>`:''}`;
 }
+/* ---- POWR-19 Admin recept CRUD ---- */
+let admRecQ='', admRecOpen=null;
+function blankRecipe(){ return {kategori:'',metod:'',status:'Komplett',ym:1,yu:'sats',rader:[{ing:'',sub:false,mangd:'',enhet:'',not_:''}]}; }
+function recipeNames(){ return Object.keys(DATA.recipes||{}).sort((a,b)=>a.localeCompare(b,'sv')); }
+function recipeUsedOnPrep(name){
+  const out=[];
+  for(const p of (BASE||[])){ if(p.typ==='recept'&&p.recept===name) out.push(p.namn||p.id); }
+  return out;
+}
+function recipeUsedAsSub(name){
+  const out=[];
+  for(const rn of recipeNames()){ if((DATA.recipes[rn].rader||[]).some(l=>l.sub&&l.ing===name)) out.push(rn); }
+  return out;
+}
+function admToggleRec(n){ admRecOpen=admRecOpen===n?null:n; render(); }
+function admValidateRecipes(catalog, focus){
+  const c=catalog||{};
+  const names=Object.keys(c);
+  if(focus&&c[focus]){
+    const r=c[focus];
+    if(!(Number(r.ym)>0)) return 'Ange utbyte större än 0.';
+    if(!String(r.yu||'').trim()) return 'Ange utbytesenhet.';
+    const rows=(r.rader||[]).filter(l=>String(l.ing||'').trim());
+    if(!rows.length) return 'Lägg till minst en ingrediensrad.';
+  }
+  for(const namn of names){
+    const r=c[namn];
+    for(const row of r.rader||[]){
+      if(!row.sub) continue;
+      const ing=String(row.ing||'').trim();
+      if(!ing) continue;
+      if(!c[ing]) return 'Delreceptet "'+ing+'" i "'+namn+'" finns inte i katalogen.';
+      if(ing===namn) return 'Cirkelreferens: "'+namn+'" kan inte innehålla sig självt.';
+    }
+  }
+  const cycle=recipeCatalogCycle(c);
+  if(cycle) return 'Cirkelreferens mellan recept: '+cycle.join(' → ')+'. Sparades inte.';
+  return null;
+}
+function admCommitRecipes(msg, focus){
+  const err=admValidateRecipes(CFG_RECIPES, focus);
+  if(err){ admMsg(err); render(); return false; }
+  recipesDone(msg);
+  return true;
+}
+function admAddRec(){
+  const nameEl=document.getElementById('admrecname');
+  const name=String(nameEl&&nameEl.value||'').trim();
+  if(!name){ admMsg('Skriv ett namn på receptet.'); return; }
+  if(Object.keys(DATA.recipes||{}).some(n=>n.toLowerCase()===name.toLowerCase())){ admMsg('Det finns redan ett recept med det namnet.'); return; }
+  ensureRecipes();
+  CFG_RECIPES[name]={...blankRecipe(),rader:[{ing:'Ny ingrediens',sub:false,mangd:'1',enhet:'g',not_:''}]};
+  admRecOpen=name; admRecQ='';
+  if(nameEl) nameEl.value='';
+  admCommitRecipes('Receptet "'+name+'" tillagt. Byt ut platshållaringrediensen.', name);
+}
+function admSetRecMeta(n,f,v){
+  ensureRecipes();
+  if(!CFG_RECIPES[n]) CFG_RECIPES[n]=JSON.parse(JSON.stringify(REC0[n]||blankRecipe()));
+  if(f==='ym'){ const x=num(v); CFG_RECIPES[n].ym=x>0?x:CFG_RECIPES[n].ym; }
+  else if(f==='yu'||f==='kategori'||f==='metod'||f==='status') CFG_RECIPES[n][f]=String(v||'').trim();
+  admCommitRecipes('Receptet sparat.', n);
+}
+function admRenameRec(oldName,v){
+  const name=String(v||'').trim();
+  if(!name||name===oldName){ render(); return; }
+  if(Object.keys(DATA.recipes||{}).some(n=>n!==oldName&&n.toLowerCase()===name.toLowerCase())){ admMsg('Namnet används redan.'); render(); return; }
+  const onPrep=recipeUsedOnPrep(oldName);
+  const asSub=recipeUsedAsSub(oldName);
+  if((onPrep.length||asSub.length)&&!confirm('Byt namn på "'+oldName+'" till "'+name+'"? Preplistkopplingar och delrecept uppdateras.')){ render(); return; }
+  ensureRecipes();
+  const cur=CFG_RECIPES[oldName]||JSON.parse(JSON.stringify(REC0[oldName]||blankRecipe()));
+  delete CFG_RECIPES[oldName];
+  CFG_RECIPES[name]=cur;
+  for(const rn of Object.keys(CFG_RECIPES)){
+    (CFG_RECIPES[rn].rader||[]).forEach(l=>{ if(l.sub&&l.ing===oldName) l.ing=name; });
+  }
+  if(CFG_LAYOUT&&Array.isArray(CFG_LAYOUT.prep)){
+    CFG_LAYOUT.prep.forEach(p=>{ if(p.typ==='recept'&&p.recept===oldName) p.recept=name; });
+    saveCfg('layout');
+  } else if(BASE){
+    ensureLayout();
+    BASE.forEach(p=>{ if(p.typ==='recept'&&p.recept===oldName) p.recept=name; });
+    layoutDone();
+  }
+  if(admRecOpen===oldName) admRecOpen=name;
+  if(!admCommitRecipes('Receptet bytte namn.', name)) return;
+  reflow();
+}
+function admDelRec(n){
+  const onPrep=recipeUsedOnPrep(n), asSub=recipeUsedAsSub(n), seed=!!REC0[n];
+  let warn='Ta bort receptet "'+n+'"?';
+  if(onPrep.length) warn+=' Det är kopplat till '+onPrep.length+' preplist'+ (onPrep.length===1?'rad':'rader')+'.';
+  if(asSub.length) warn+=' Det ingår som delrecept i '+asSub.join(', ')+'.';
+  if(seed) warn+=' Det fanns i startkatalogen.';
+  if(!confirm(warn)) return;
+  if(asSub.length){ admMsg('Ta bort delrecept-markeringen i '+asSub.join(', ')+' först.'); return; }
+  ensureRecipes();
+  delete CFG_RECIPES[n];
+  if(admRecOpen===n) admRecOpen=null;
+  if(CFG_LAYOUT&&Array.isArray(CFG_LAYOUT.prep)){
+    CFG_LAYOUT.prep.forEach(p=>{ if(p.typ==='recept'&&p.recept===n) p.recept=''; });
+    saveCfg('layout');
+  }
+  admCommitRecipes('Receptet borttaget.');
+}
+function admResetRecipes(){
+  if(!confirm('Återställa receptkatalogen till startvärdena? Egna tillägg och ändringar försvinner. Preplistkopplingar behålls via namn.')) return;
+  CFG_RECIPES=null; admRecOpen=null; recipesDone('Receptkatalogen återställd.');
+}
+function admAddRecLine(n){
+  ensureRecipes();
+  if(!CFG_RECIPES[n]) CFG_RECIPES[n]=JSON.parse(JSON.stringify(REC0[n]||blankRecipe()));
+  CFG_RECIPES[n].rader=CFG_RECIPES[n].rader||[];
+  CFG_RECIPES[n].rader.push({ing:'',sub:false,mangd:'',enhet:'',not_:''});
+  admCommitRecipes('Ingrediensrad tillagd.', n);
+}
+function admSetRecLine(n,idx,f,v){
+  ensureRecipes();
+  if(!CFG_RECIPES[n]) CFG_RECIPES[n]=JSON.parse(JSON.stringify(REC0[n]||blankRecipe()));
+  const row=CFG_RECIPES[n].rader[idx]; if(!row) return;
+  const prev={ing:row.ing,sub:row.sub,mangd:row.mangd,enhet:row.enhet,not_:row.not_};
+  if(f==='sub') row.sub=!!v;
+  else if(f==='ing'||f==='mangd'||f==='enhet'||f==='not_') row[f]=String(v||'').trim();
+  const err=admValidateRecipes(CFG_RECIPES, n);
+  if(err){
+    row.ing=prev.ing; row.sub=prev.sub; row.mangd=prev.mangd; row.enhet=prev.enhet; row.not_=prev.not_;
+    admMsg(err); render(); return;
+  }
+  admCommitRecipes('Ingrediensrad sparad.', n);
+}
+function admMoveRecLine(n,idx,dir){
+  ensureRecipes();
+  if(!CFG_RECIPES[n]) return;
+  const rows=CFG_RECIPES[n].rader||[];
+  const j=idx+dir; if(j<0||j>=rows.length) return;
+  const t=rows[idx]; rows[idx]=rows[j]; rows[j]=t;
+  admCommitRecipes(null, n);
+}
+function admDelRecLine(n,idx){
+  ensureRecipes();
+  if(!CFG_RECIPES[n]) return;
+  const rows=CFG_RECIPES[n].rader||[];
+  if(rows.length<=1){ admMsg('Receptet behöver minst en ingrediensrad.'); return; }
+  rows.splice(idx,1);
+  admCommitRecipes('Ingrediensrad borttagen.', n);
+}
+function admRecLineEditor(n,row,idx){
+  const j=jsq(n), recOpts=recipeNames().filter(x=>x!==n);
+  const rav=ravNames();
+  const listId='reclist-'+idx+'-'+j.replace(/[^a-z0-9]/gi,'');
+  const opts=(row.sub?recOpts:rav).map(x=>`<option value="${esc(x)}">`).join('');
+  return `<div class="admrec-line">
+    <div class="rlrow">
+      <label style="flex:1 1 140px">Ingrediens <input type="text" list="${listId}" value="${esc(row.ing||'')}" onchange="admSetRecLine('${j}',${idx},'ing',this.value)" aria-label="Ingrediens rad ${idx+1}"><datalist id="${listId}">${opts}</datalist></label>
+      <label class="chk" style="flex:0 0 auto;min-height:40px"><input type="checkbox" ${row.sub?'checked':''} onchange="admSetRecLine('${j}',${idx},'sub',this.checked)" aria-label="Delrecept rad ${idx+1}"> Delrecept</label>
+    </div>
+    <div class="rlrow">
+      <label>Mängd <input type="text" inputmode="decimal" value="${esc(row.mangd||'')}" placeholder="tom = efter smak" onchange="admSetRecLine('${j}',${idx},'mangd',this.value)" aria-label="Mängd rad ${idx+1}"></label>
+      <label>Enhet <select onchange="admSetRecLine('${j}',${idx},'enhet',this.value)" aria-label="Enhet rad ${idx+1}"><option value="">(ej angiven)</option>${UNIT_OPTS.map(o=>`<option value="${esc(o)}" ${o===(row.enhet||'')?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+    </div>
+    <label class="rlnote">Notering <input type="text" value="${esc(row.not_||'')}" onchange="admSetRecLine('${j}',${idx},'not_',this.value)" aria-label="Notering rad ${idx+1}"></label>
+    <div class="rlacts"><button class="mv" onclick="admMoveRecLine('${j}',${idx},-1)" aria-label="Flytta upp rad ${idx+1}">↑</button><button class="mv" onclick="admMoveRecLine('${j}',${idx},1)" aria-label="Flytta ner rad ${idx+1}">↓</button><button class="btn danger sm" onclick="admDelRecLine('${j}',${idx})">Ta bort rad</button></div>
+  </div>`;
+}
+function admRecEditor(n,r){
+  const j=jsq(n), seed=!!REC0[n], own=CFG_RECIPES&&!Object.prototype.hasOwnProperty.call(REC0,n);
+  const onPrep=recipeUsedOnPrep(n), asSub=recipeUsedAsSub(n);
+  const lines=(r.rader||[]).map((row,i)=>admRecLineEditor(n,row,i)).join('')||'<div class="empty">Inga ingrediensrader.</div>';
+  return `<div class="areditor">
+    <label>Namn <input type="text" value="${esc(n)}" onchange="admRenameRec('${j}',this.value)" aria-label="Namn ${esc(n)}"></label>
+    <div class="admrec-yield">
+      <label>Utbyte <input type="number" min="0" step="any" inputmode="decimal" value="${r.ym!=null?esc(String(r.ym)):''}" onchange="admSetRecMeta('${j}','ym',this.value)" aria-label="Utbyte ${esc(n)}"></label>
+      <label>Enhet <select onchange="admSetRecMeta('${j}','yu',this.value)" aria-label="Utbytesenhet ${esc(n)}"><option value="">(ej angiven)</option>${UNIT_OPTS.concat(['sats','port']).filter((v,i,a)=>a.indexOf(v)===i).map(o=>`<option value="${esc(o)}" ${o===(r.yu||'')?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+    </div>
+    <label>Kategori <input type="text" value="${esc(r.kategori||'')}" onchange="admSetRecMeta('${j}','kategori',this.value)" aria-label="Kategori ${esc(n)}"></label>
+    <label>Status <select onchange="admSetRecMeta('${j}','status',this.value)" aria-label="Status ${esc(n)}">${['Komplett','Ofullständig','Recept saknas'].map(s=>`<option ${s===(r.status||'')?'selected':''}>${esc(s)}</option>`).join('')}</select></label>
+    <label>Metod <textarea rows="3" style="width:100%;font:inherit;padding:8px;border:1px solid #cfc9bf;border-radius:8px" onchange="admSetRecMeta('${j}','metod',this.value)" aria-label="Metod ${esc(n)}">${esc(r.metod||'')}</textarea></label>
+    <p class="hint">Utbyte och minst en ingrediensrad krävs. Markera delrecept när raden pekar på ett annat recept (spräcks rekursivt i underlaget). Cirklar sparas inte.</p>
+    ${onPrep.length?`<p class="hint">Kopplat på preplistan: ${onPrep.map(esc).join(', ')}.</p>`:''}
+    ${asSub.length?`<p class="hint">Ingår som delrecept i: ${asSub.map(esc).join(', ')}.</p>`:''}
+    <b style="display:block;margin:8px 0 4px">Ingrediensrader</b>
+    <div class="admrec-lines">${lines}</div>
+    <div class="aract"><button class="btn sec" onclick="admAddRecLine('${j}')">Lägg till ingrediens</button><button class="btn danger" onclick="admDelRec('${j}')">Ta bort receptet</button>${seed&&!own?'':''}</div>
+  </div>`;
+}
+function admRecRow(n){
+  const r=DATA.recipes[n]||blankRecipe(), open=admRecOpen===n, j=jsq(n);
+  const own=CFG_RECIPES&&!Object.prototype.hasOwnProperty.call(REC0,n);
+  const nLines=(r.rader||[]).length, nSub=(r.rader||[]).filter(l=>l.sub).length;
+  const sum=[(r.ym!=null?fmt(r.ym):'?')+' '+(r.yu||'utbyte'), nLines+' rad'+(nLines===1?'':'er'), nSub?nSub+' delrecept':null].filter(Boolean).join(' · ');
+  return `<div class="arow ${open?'open':''}"><div class="armain">
+    <input class="arname" value="${esc(n)}" onchange="admRenameRec('${j}',this.value)" aria-label="Receptnamn ${esc(n)}">
+    ${own?'<span class="chip">eget</span>':'<span class="chip">katalog</span>'}
+    <button class="arsum" onclick="admToggleRec('${j}')" aria-expanded="${open}" aria-label="Inställningar ${esc(n)}">${esc(sum)} <u>${open?'Stäng':'Ändra'}</u></button></div>
+    ${open?admRecEditor(n,r):''}</div>`;
+}
+function admRecSearch(){
+  const el=document.getElementById('admreclist'); if(!el) return;
+  const tmp=document.createElement('div'); tmp.innerHTML=adminRecipes(); el.innerHTML=tmp.querySelector('#admreclist').innerHTML;
+}
+function adminRecipes(){
+  const q=admRecQ.trim().toLowerCase();
+  const names=recipeNames().filter(n=>{
+    if(!q) return true;
+    if(n.toLowerCase().includes(q)) return true;
+    const r=DATA.recipes[n]||{};
+    if(String(r.kategori||'').toLowerCase().includes(q)) return true;
+    return (r.rader||[]).some(l=>String(l.ing||'').toLowerCase().includes(q));
+  });
+  const rows=names.map(admRecRow).join('')||'<div class="empty">Inga recept matchar sökningen.</div>';
+  const custom=!!CFG_RECIPES;
+  return `<div class="admintro card"><b>Recept.</b> Skapa och redigera recept med utbyte, enhet och ingrediensrader. Ett recept kan innehålla ett annat som delrecept — det spräcks rekursivt när underlaget räknas. Preplistans koppling ligger kvar via receptnamnet när du redigerar innehållet.</div>
+    <div class="admbar"><input type="search" id="admrecq" placeholder="Sök recept, kategori eller ingrediens" value="${esc(admRecQ)}" oninput="admRecQ=this.value;admRecSearch()" aria-label="Sök recept">
+      <span id="admtoast" class="hint" role="status">${esc(admToast)}</span>
+      <span class="hint">${names.length} av ${recipeNames().length}</span></div>
+    <div id="admreclist" class="admcols" style="display:block">${rows}</div>
+    <div class="card admnewsec"><b>Nytt recept</b><div class="admadd">
+      <input type="text" id="admrecname" placeholder="Namn, t.ex. Chili majonnäs" aria-label="Nytt recept" onkeydown="if(event.key==='Enter')admAddRec()">
+      <button class="btn sec" onclick="admAddRec()">Lägg till recept</button></div>
+      <p class="hint">Utbyte (t.ex. 1 sats) och minst en ingrediensrad krävs för att spara. Delrecept markeras per rad.</p></div>
+    ${custom?`<p style="margin-top:14px"><button class="btn danger" onclick="admResetRecipes()">Återställ katalogen till startvärden</button></p>`:''}`;
+}
 function thrVals(){ return {kolla:Math.round(DATA.kalk.thresh*100),dev:Math.round(DATA.kalk.dev*100)}; }
 function admSetThr(k,v){
   const n=num(v), lim={kolla:[1,100],dev:[1,500]}[k];
@@ -3207,13 +3528,13 @@ function adminStd(){
   const skip=res.skipped.length?`<details class="card stdday"><summary>${res.skipped.length} ${res.skipped.length===1?'rad kan':'rader kan'} inte räknas om</summary><table><tr><th>Produkt</th><th>Leverantör</th><th>Varför</th></tr>${res.skipped.map(x=>`<tr><td>${esc(x.produkt)}</td><td>${esc(x.lev)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</table></details>`:'';
   return intro+win+sum+bar+none+groups+sameBox+skip+stdOverridesCard();
 }
-function adminView(){ return tab==='rav'?adminRav():tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='poang'?adminPoints():tab==='pin'?adminPin():adminRows(); }
+function adminView(){ return tab==='rav'?adminRav():tab==='rec'?adminRecipes():tab==='lev'?adminLev():tab==='gr'?adminThr():tab==='std'?adminStd():tab==='konton'?adminUsers():tab==='audit'?auditView():tab==='poang'?adminPoints():tab==='pin'?adminPin():adminRows(); }
 
 const ROLE_LABEL={admin:'Admin',chef:'Kökschef',kock:'Kock'};
 const ROLE_HELP={
   chef:'Fyller preplista, beställningsunderlag, faktiskt beställt och godkänner kockens förslag.',
   kock:'Bockar av dagens prep och skickar förslag för imorgon.',
-  admin:'Allt som kökschef plus PIN-skyddade admininställningar (rader, leverantörer, konton).'
+  admin:'Allt som kökschef plus PIN-skyddade admininställningar (rader, råvaror, recept, leverantörer, konton).'
 };
 const USERS={rows:[], loading:false, err:'', msg:'', edit:null};
 async function loadUsers(){

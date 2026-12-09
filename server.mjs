@@ -576,6 +576,98 @@ const needAdminPin = async (req, res) => {
   return null;
 };
 
+/** POWR-19: normalize recipe catalog (DATA.recipes shape) and reject cycles / empty recipes. */
+function normalizeRecipeCatalog(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: "recipes: katalogobjekt krävs" };
+  }
+  const out = {};
+  for (const [name, rec] of Object.entries(raw)) {
+    const namn = String(name || "").trim();
+    if (!namn || !rec || typeof rec !== "object") continue;
+    const ymRaw = rec.ym;
+    const ym = ymRaw == null || ymRaw === "" ? NaN : Number(ymRaw);
+    if (!(Number.isFinite(ym) && ym > 0)) {
+      return { error: `Receptet "${namn}" behöver ett utbyte större än 0` };
+    }
+    const yu = String(rec.yu || "").trim();
+    if (!yu) return { error: `Receptet "${namn}" behöver en utbytesenhet` };
+    const raderIn = Array.isArray(rec.rader) ? rec.rader : [];
+    const rader = [];
+    for (const row of raderIn) {
+      if (!row || typeof row !== "object") continue;
+      const ing = String(row.ing || "").trim();
+      if (!ing) continue;
+      rader.push({
+        ing,
+        sub: !!row.sub,
+        mangd: String(row.mangd ?? "").trim(),
+        enhet: String(row.enhet || "").trim(),
+        not_: String(row.not_ || "").trim().slice(0, 500),
+      });
+    }
+    if (!rader.length) {
+      return { error: `Receptet "${namn}" behöver minst en ingrediensrad` };
+    }
+    out[namn] = {
+      kategori: String(rec.kategori || "").trim().slice(0, 80),
+      metod: String(rec.metod || "").trim().slice(0, 4000),
+      status: String(rec.status || "Komplett").trim().slice(0, 40) || "Komplett",
+      ym,
+      yu: yu.slice(0, 40),
+      rader,
+    };
+  }
+  for (const [namn, rec] of Object.entries(out)) {
+    for (const row of rec.rader) {
+      if (!row.sub) continue;
+      if (!out[row.ing]) {
+        return { error: `Delreceptet "${row.ing}" i "${namn}" finns inte i katalogen` };
+      }
+      if (row.ing === namn) {
+        return { error: `Cirkelreferens: "${namn}" kan inte innehålla sig självt` };
+      }
+    }
+  }
+  const cycle = findRecipeCycle(out);
+  if (cycle) {
+    return { error: `Cirkelreferens mellan recept: ${cycle.join(" → ")}` };
+  }
+  return { value: out };
+}
+
+function findRecipeCycle(catalog) {
+  const visiting = new Set();
+  const done = new Set();
+  const path = [];
+  const dfs = (name) => {
+    if (visiting.has(name)) {
+      const i = path.indexOf(name);
+      return path.slice(i).concat(name);
+    }
+    if (done.has(name)) return null;
+    visiting.add(name);
+    path.push(name);
+    const rec = catalog[name];
+    if (rec) {
+      for (const row of rec.rader || []) {
+        if (!row.sub) continue;
+        const hit = dfs(row.ing);
+        if (hit) return hit;
+      }
+    }
+    path.pop();
+    visiting.delete(name);
+    done.add(name);
+    return null;
+  };
+  for (const name of Object.keys(catalog)) {
+    const hit = dfs(name);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 /** Shared request handler for local Node HTTP and Vercel serverless. */
 export async function handleRequest(req, res) {
   try {
@@ -1572,6 +1664,49 @@ export async function handleRequest(req, res) {
         const before = await cur();
         await sql("delete from app_config where restaurant_slug=$1 and key = $2", [R, key]);
         await audit(a, R, `config.${key}.delete`, key, ep, before.value, null);
+        return send(res, 200, { ok: true, version: null });
+      }
+      return send(res, 405, { error: "method" });
+    }
+
+    // --- POWR-19: receptkatalog (utbyte, rader, delrecept, cirkelkontroll) ---
+    if (url.pathname === "/api/recipes") {
+      if (!(await needRole(req, res, ["admin", "chef", "kock"]))) return;
+      const curRecipes = async () => {
+        const rows = await sql(
+          "select value, updated_at from recipe_catalog where restaurant_slug=$1",
+          [R],
+        );
+        return rows.length
+          ? { value: rows[0].value, version: new Date(rows[0].updated_at).getTime() }
+          : { value: null, version: null };
+      };
+      if (req.method === "GET") {
+        return send(res, 200, await curRecipes());
+      }
+      if (!(await needAdminPin(req, res))) return;
+      if (req.method === "PUT") {
+        const body = await parseJson(req);
+        const norm = normalizeRecipeCatalog(body.value);
+        if (norm.error) return send(res, 400, { error: norm.error });
+        const before = await curRecipes();
+        if (body.base !== undefined && before.version !== body.base) {
+          return send(res, 409, { error: "Någon annan hann ändra recepten först", ...before });
+        }
+        await sql(
+          `insert into recipe_catalog (restaurant_slug, value, updated_at)
+           values ($1,$2::jsonb, clock_timestamp())
+           on conflict (restaurant_slug) do update set value=excluded.value, updated_at=clock_timestamp()`,
+          [R, JSON.stringify(norm.value)],
+        );
+        const after = await curRecipes();
+        await audit(a, R, "recipes.upsert", "recipes", ep, before.value, after.value);
+        return send(res, 200, { ok: true, ...after });
+      }
+      if (req.method === "DELETE") {
+        const before = await curRecipes();
+        await sql("delete from recipe_catalog where restaurant_slug=$1", [R]);
+        await audit(a, R, "recipes.delete", "recipes", ep, before.value, null);
         return send(res, 200, { ok: true, version: null });
       }
       return send(res, 405, { error: "method" });
